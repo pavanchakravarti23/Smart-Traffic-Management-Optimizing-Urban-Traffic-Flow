@@ -1,0 +1,4211 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FlowCity — Smart Traffic Management</title>
+  <style>
+    /* =========================================================================
+       1. DESIGN TOKENS & THEMES
+       ========================================================================= */
+    :root {
+      --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      /* Traffic Palette (consistent everywhere) */
+      --traffic-low: #22C55E;
+      --traffic-med: #F59E0B;
+      --traffic-high: #EF4444;
+      --traffic-closed: #64748B;
+      --route-primary: #38BDF8;
+      --route-alt: #A78BFA;
+      --route-emergency: #FF3B5C;
+
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --radius-xl: 18px;
+      --transition-fast: 180ms cubic-bezier(0.22, 1, 0.36, 1);
+      --transition-med: 350ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    html[data-theme="dark"] {
+      --bg-app: #0B1020;
+      --bg-canvas: #0B1020;
+      --dot-color: rgba(148, 163, 184, 0.14);
+      --surface-glass: rgba(15, 23, 42, 0.76);
+      --surface-elevated: rgba(22, 33, 58, 0.92);
+      --surface-card: rgba(30, 41, 59, 0.56);
+      --surface-hover: rgba(51, 65, 85, 0.65);
+      --border-subtle: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.32);
+      --text-primary: #F1F5F9;
+      --text-secondary: #94A3B8;
+      --text-muted: #64748B;
+      --shadow-glass: 0 12px 36px -8px rgba(2, 6, 23, 0.65);
+      --shadow-sm: 0 4px 12px rgba(2, 6, 23, 0.35);
+      --river-fill: rgba(14, 165, 233, 0.08);
+      --river-stroke: rgba(56, 189, 248, 0.16);
+      --park-fill: rgba(34, 197, 94, 0.06);
+      --node-bg: #152038;
+      --node-stroke: #475569;
+      --label-bg: rgba(11, 16, 32, 0.84);
+      --accent: #38BDF8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+    }
+
+    html[data-theme="light"] {
+      --bg-app: #EEF3F9;
+      --bg-canvas: #F8FAFC;
+      --dot-color: rgba(100, 116, 139, 0.18);
+      --surface-glass: rgba(255, 255, 255, 0.84);
+      --surface-elevated: rgba(255, 255, 255, 0.97);
+      --surface-card: rgba(241, 245, 249, 0.85);
+      --surface-hover: rgba(226, 232, 240, 0.85);
+      --border-subtle: rgba(15, 23, 42, 0.1);
+      --border-strong: rgba(15, 23, 42, 0.22);
+      --text-primary: #0F172A;
+      --text-secondary: #475569;
+      --text-muted: #64748B;
+      --shadow-glass: 0 12px 32px -8px rgba(15, 23, 42, 0.12);
+      --shadow-sm: 0 4px 12px rgba(15, 23, 42, 0.08);
+      --river-fill: rgba(56, 189, 248, 0.14);
+      --river-stroke: rgba(14, 165, 233, 0.25);
+      --park-fill: rgba(34, 197, 94, 0.09);
+      --node-bg: #FFFFFF;
+      --node-stroke: #94A3B8;
+      --label-bg: rgba(255, 255, 255, 0.9);
+      --accent: #0284C7;
+      --accent-soft: rgba(2, 132, 199, 0.12);
+    }
+
+    /* Respect reduced motion */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    /* =========================================================================
+       2. RESET & BASE LAYOUT
+       ========================================================================= */
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: var(--font-sans);
+      background: var(--bg-app);
+      color: var(--text-primary);
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select {
+      font-family: inherit;
+      color: inherit;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: var(--border-strong);
+      border-radius: 99px;
+    }
+
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      width: 100vw;
+      overflow: hidden;
+    }
+
+    /* =========================================================================
+       3. TOP BAR
+       ========================================================================= */
+    .topbar {
+      height: 58px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 18px;
+      background: var(--surface-glass);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border-subtle);
+      z-index: 30;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand-logo {
+      width: 36px;
+      height: 36px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #38BDF8 0%, #22C55E 100%);
+      display: grid;
+      place-items: center;
+      color: #081224;
+      font-weight: 800;
+      box-shadow: 0 4px 16px rgba(56, 189, 248, 0.32);
+      flex-shrink: 0;
+    }
+
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      white-space: nowrap;
+    }
+
+    .sdg-pill {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: rgba(34, 197, 94, 0.14);
+      color: var(--traffic-low);
+      border: 1px solid rgba(34, 197, 94, 0.3);
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* =========================================================================
+       4. MAIN WORKSPACE GRID
+       ========================================================================= */
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 304px 1fr 348px;
+      gap: 12px;
+      padding: 12px;
+      position: relative;
+    }
+
+    .sidebar {
+      background: var(--surface-glass);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-glass);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px;
+      gap: 14px;
+      transition: background var(--transition-med), border-color var(--transition-med);
+    }
+
+    .section-card {
+      background: var(--surface-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .section-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    /* =========================================================================
+       5. CONTROLS, BUTTONS, SEGMENTED SWITCHES
+       ========================================================================= */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-subtle);
+      background: var(--surface-card);
+      color: var(--text-primary);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
+      white-space: nowrap;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      transform: translateY(-1px);
+    }
+
+    .btn:active:not(:disabled) {
+      transform: translateY(0);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #0EA5E9, #38BDF8);
+      color: #061326;
+      border-color: transparent;
+      box-shadow: 0 4px 14px rgba(56, 189, 248, 0.28);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: linear-gradient(135deg, #38BDF8, #7DD3FC);
+      border-color: transparent;
+      box-shadow: 0 6px 20px rgba(56, 189, 248, 0.4);
+    }
+
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.14);
+      color: #FCA5A5;
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+    html[data-theme="light"] .btn-danger {
+      color: #DC2626;
+    }
+
+    .btn-emergency {
+      background: rgba(255, 59, 92, 0.14);
+      color: #FF6B84;
+      border-color: rgba(255, 59, 92, 0.4);
+    }
+    .btn-emergency.active {
+      background: linear-gradient(135deg, #EF4444, #FF3B5C);
+      color: #FFFFFF;
+      border-color: transparent;
+      box-shadow: 0 0 18px rgba(255, 59, 92, 0.45);
+    }
+
+    .btn-sm {
+      padding: 5px 9px;
+      font-size: 11.5px;
+      border-radius: 9px;
+    }
+
+    .btn-icon {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border-radius: 10px;
+    }
+
+    .btn.active-toggle {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .field-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    select, input[type="text"] {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border-subtle);
+      background: var(--surface-elevated);
+      font-size: 12.5px;
+      font-weight: 500;
+      transition: border-color var(--transition-fast);
+    }
+
+    select:hover, input[type="text"]:hover {
+      border-color: var(--border-strong);
+    }
+
+    .segmented {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: 1fr;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 2px;
+    }
+
+    .segmented button {
+      border: none;
+      background: transparent;
+      padding: 5px 6px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: all var(--transition-fast);
+      white-space: nowrap;
+    }
+
+    .segmented button.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.25);
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .switch {
+      position: relative;
+      width: 38px;
+      height: 21px;
+      border-radius: 99px;
+      background: var(--border-strong);
+      transition: background var(--transition-fast);
+      flex-shrink: 0;
+      border: none;
+      cursor: pointer;
+      padding: 0;
+    }
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2.5px;
+      left: 2.5px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      transition: transform var(--transition-fast);
+      box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+    }
+    .switch[aria-checked="true"] {
+      background: var(--accent);
+    }
+    .switch[aria-checked="true"]::after {
+      transform: translateX(17px);
+    }
+
+    /* =========================================================================
+       6. CENTRE MAP CANVAS & OVERLAYS
+       ========================================================================= */
+    .map-stage {
+      position: relative;
+      border-radius: var(--radius-xl);
+      border: 1px solid var(--border-subtle);
+      background-color: var(--bg-canvas);
+      background-image: radial-gradient(var(--dot-color) 1.25px, transparent 1.25px);
+      background-size: 22px 22px;
+      overflow: hidden;
+      box-shadow: var(--shadow-glass);
+      min-height: 0;
+    }
+
+    #cityCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+    }
+    #cityCanvas.pointer { cursor: pointer; }
+    #cityCanvas.crosshair { cursor: crosshair; }
+    #cityCanvas.grabbing { cursor: grabbing; }
+
+    /* Floating Map HUD */
+    .map-hud-top {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .hud-pill-bar {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 13px;
+      background: var(--surface-glass);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-sm);
+      flex-wrap: wrap;
+    }
+
+    .map-hud-bottom {
+      position: absolute;
+      bottom: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .legend-card {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 7px 12px;
+      border-radius: 12px;
+      background: var(--surface-glass);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border-subtle);
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .legend-swatch {
+      width: 14px;
+      height: 4px;
+      border-radius: 99px;
+      display: inline-block;
+    }
+
+    .playback-bar {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 13px;
+      background: var(--surface-glass);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-sm);
+    }
+
+    input[type="range"] {
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    /* Emergency Comparison Banner on Map */
+    .emergency-banner {
+      position: absolute;
+      top: 60px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(127, 29, 29, 0.9);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 59, 92, 0.55);
+      color: #FFF1F2;
+      padding: 7px 14px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 600;
+      display: none;
+      align-items: center;
+      gap: 10px;
+      z-index: 11;
+      box-shadow: 0 0 24px rgba(255, 59, 92, 0.35);
+      white-space: nowrap;
+    }
+    .emergency-banner.visible { display: flex; }
+
+    /* Disconnected Empty-State Banner */
+    .disconnected-banner {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: var(--surface-elevated);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      border-radius: var(--radius-lg);
+      padding: 16px 20px;
+      max-width: 360px;
+      text-align: center;
+      box-shadow: var(--shadow-glass);
+      z-index: 12;
+      display: none;
+      pointer-events: auto;
+    }
+    .disconnected-banner.visible { display: block; }
+
+    /* Edit Toolbar */
+    .edit-toolbar {
+      position: absolute;
+      top: 58px;
+      left: 12px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--accent);
+      border-radius: 14px;
+      padding: 8px;
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      z-index: 14;
+      box-shadow: var(--shadow-glass);
+      width: 210px;
+    }
+    .edit-toolbar.visible { display: flex; }
+
+    /* Hover Tooltip */
+    .road-tooltip {
+      position: fixed;
+      pointer-events: none;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 7px 11px;
+      font-size: 12px;
+      font-weight: 500;
+      box-shadow: var(--shadow-glass);
+      z-index: 60;
+      display: none;
+      white-space: nowrap;
+    }
+
+    /* Floating Road Inspector Popover */
+    .popover {
+      position: fixed;
+      width: 268px;
+      background: var(--surface-elevated);
+      backdrop-filter: blur(18px);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      padding: 13px;
+      box-shadow: var(--shadow-glass);
+      z-index: 55;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .popover.visible { display: flex; }
+
+    /* =========================================================================
+       7. RIGHT SIDEBAR: DASHBOARD, ROUTES, ALGO VISUALIZER
+       ========================================================================= */
+    .breadcrumb-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .crumb {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 7px;
+      border-radius: 7px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .crumb-arrow {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .stat-box {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .stat-val {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .stat-lbl {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-secondary);
+    }
+
+    .health-badge {
+      padding: 2px 8px;
+      border-radius: 99px;
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .health-smooth { background: rgba(34, 197, 94, 0.16); color: #22C55E; }
+    .health-busy { background: rgba(245, 158, 11, 0.16); color: #F59E0B; }
+    .health-critical { background: rgba(239, 68, 68, 0.18); color: #EF4444; }
+
+    .route-card {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 10px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: border-color var(--transition-fast), transform var(--transition-fast), box-shadow var(--transition-fast);
+    }
+
+    .route-card:hover {
+      border-color: var(--route-alt);
+      transform: translateY(-1px);
+    }
+
+    .route-card.selected {
+      border-color: var(--route-primary);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+    }
+
+    .condition-bar {
+      height: 6px;
+      border-radius: 99px;
+      overflow: hidden;
+      display: flex;
+      background: var(--border-subtle);
+      gap: 1px;
+    }
+
+    .algo-log {
+      max-height: 150px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+
+    .algo-log-line {
+      padding: 5px 7px;
+      border-radius: 7px;
+      background: var(--surface-elevated);
+      color: var(--text-secondary);
+      border-left: 3px solid transparent;
+      cursor: pointer;
+    }
+
+    .algo-log-line.active {
+      color: var(--text-primary);
+      background: var(--accent-soft);
+      border-left-color: var(--accent);
+    }
+
+    .adj-list {
+      max-height: 150px;
+      overflow-y: auto;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      line-height: 1.45;
+      color: var(--text-secondary);
+      background: var(--surface-elevated);
+      padding: 8px;
+      border-radius: 10px;
+      border: 1px solid var(--border-subtle);
+    }
+
+    .timeline-list {
+      max-height: 110px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .timeline-item {
+      display: flex;
+      gap: 7px;
+      align-items: flex-start;
+    }
+
+    .timeline-time {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      margin-top: 2px;
+      flex-shrink: 0;
+    }
+
+    /* =========================================================================
+       8. TOASTS & MODALS
+       ========================================================================= */
+    .toast-stack {
+      position: fixed;
+      top: 70px;
+      right: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 80;
+      pointer-events: none;
+    }
+
+    .toast {
+      pointer-events: auto;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-strong);
+      border-left: 4px solid var(--accent);
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 12.5px;
+      font-weight: 500;
+      box-shadow: var(--shadow-glass);
+      max-width: 340px;
+      animation: toastIn 260ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .toast.warn { border-left-color: var(--traffic-med); }
+    .toast.danger { border-left-color: var(--traffic-high); }
+    .toast.success { border-left-color: var(--traffic-low); }
+
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateX(18px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.62);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 90;
+      padding: 16px;
+    }
+    .modal-backdrop.visible { display: flex; }
+
+    .modal {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-glass);
+      max-width: 520px;
+      width: 100%;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .step-pill {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--surface-card);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .step-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: var(--accent-soft);
+      color: var(--accent);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+
+    /* =========================================================================
+       9. RESPONSIVE / TABLET & SMALL SCREENS
+       ========================================================================= */
+    .mobile-tabs {
+      display: none;
+    }
+
+    @media (max-width: 1180px) {
+      .workspace {
+        grid-template-columns: 270px 1fr 300px;
+      }
+    }
+
+    @media (max-width: 920px) {
+      .workspace {
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr;
+        padding: 8px;
+        padding-bottom: 62px;
+      }
+      .sidebar {
+        position: fixed;
+        left: 8px;
+        right: 8px;
+        bottom: 62px;
+        max-height: 62vh;
+        z-index: 40;
+        display: none;
+      }
+      .sidebar.mobile-open {
+        display: flex;
+      }
+      .mobile-tabs {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        height: 54px;
+        background: var(--surface-elevated);
+        border-top: 1px solid var(--border-subtle);
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        padding: 6px 10px;
+        gap: 8px;
+        z-index: 45;
+      }
+      .brand-sub { display: none; }
+    }
+  </style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- ======================== TOP BAR ======================== -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">FC</div>
+      <div class="brand-text">
+        <div class="brand-title">
+          FlowCity
+          <span class="sdg-pill" title="UN Sustainable Development Goal 11: Sustainable Cities">SDG 11</span>
+        </div>
+        <div class="brand-sub">Smart Traffic Management · Weighted Graph &amp; Shortest-Path Lab</div>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <label class="field-label" for="scenarioSelect" style="margin-right:2px;display:none">Scenario</label>
+      <select id="scenarioSelect" aria-label="Demo scenario presets" title="Load a preset traffic scenario" style="width:auto;min-width:165px;padding:6px 10px;font-size:12px;">
+        <option value="">✨ Demo Scenarios…</option>
+        <option value="rush_hour">🚦 Morning Rush Hour</option>
+        <option value="bridge_accident">💥 Bridge Accident</option>
+        <option value="airport_emergency">🚑 Airport Emergency</option>
+        <option value="network_split">⛔ Network Split</option>
+      </select>
+
+      <button id="btnReset" class="btn btn-sm" title="Reset network to defaults (R)" aria-label="Reset city network">
+        ↺ Reset
+      </button>
+      <button id="btnTheme" class="btn btn-icon" title="Toggle Dark / Light theme" aria-label="Toggle theme">
+        ☀️
+      </button>
+      <button id="btnHelp" class="btn btn-icon" title="Help &amp; Shortcuts (?)" aria-label="Open help guide">
+        ?
+      </button>
+    </div>
+  </header>
+
+  <!-- ======================== WORKSPACE ======================== -->
+  <main class="workspace">
+    <!-- LEFT SIDEBAR: CONTROLS -->
+    <aside id="leftSidebar" class="sidebar" aria-label="Simulation Controls">
+      <!-- Route Selection -->
+      <section class="section-card">
+        <div class="section-label">
+          <span>Route Planner</span>
+          <span style="font-size:10px;color:var(--text-muted);text-transform:none;letter-spacing:0;">Click map: S → D</span>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="startSelect">
+            <span>Start Intersection (S)</span>
+          </label>
+          <select id="startSelect" aria-label="Start intersection"></select>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="endSelect">
+            <span>Destination (D)</span>
+          </label>
+          <select id="endSelect" aria-label="Destination intersection"></select>
+        </div>
+
+        <div class="grid-2">
+          <button id="btnFindRoute" class="btn btn-primary" title="Compute optimal &amp; alternative routes">
+            ▶ Find Route
+          </button>
+          <button id="btnSwap" class="btn" title="Swap start and destination">
+            ⇅ Swap
+          </button>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">Weight Mode</span>
+          <div class="segmented" role="group" aria-label="Route weight mode">
+            <button type="button" data-weight="distance" title="Minimize physical km">Distance</button>
+            <button type="button" data-weight="time" title="Minimize free-flow minutes">Fastest</button>
+            <button type="button" data-weight="traffic" class="active" title="Minimize time × traffic multiplier">Traffic-Aware</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Traffic & Incidents -->
+      <section class="section-card">
+        <div class="section-label">
+          <span>Traffic &amp; Incidents</span>
+          <span style="font-size:10px;color:var(--text-muted);text-transform:none;">Click any road</span>
+        </div>
+
+        <div class="grid-2">
+          <button id="btnRushHour" class="btn btn-sm" title="Increase congestion on main roads">🚦 Rush Hour</button>
+          <button id="btnClearTraffic" class="btn btn-sm" title="Reset all congestion to Low">🍃 Clear Traffic</button>
+          <button id="btnRandomTraffic" class="btn btn-sm" title="Randomize road traffic levels">🎲 Randomize</button>
+          <button id="btnRandomIncident" class="btn btn-sm btn-danger" title="Trigger an accident on the active route">💥 Incident</button>
+        </div>
+
+        <label class="toggle-row" title="Show 20+ ambient cars moving across city roads">
+          <span>Ambient City Traffic</span>
+          <button id="toggleAmbient" class="switch" role="switch" aria-checked="true" aria-label="Toggle ambient traffic"></button>
+        </label>
+
+        <div style="font-size:11px;color:var(--text-secondary);background:var(--surface-elevated);padding:8px 10px;border-radius:10px;border:1px solid var(--border-subtle);line-height:1.45;">
+          <strong style="color:var(--text-primary);display:block;margin-bottom:2px;">How traffic affects routing</strong>
+          Low <span style="color:var(--traffic-low);font-weight:700;">×1.0</span> ·
+          Medium <span style="color:var(--traffic-med);font-weight:700;">×1.8</span> ·
+          High <span style="color:var(--traffic-high);font-weight:700;">×3.0</span> ·
+          Closed <span style="color:var(--text-muted);font-weight:700;">⛔ Excluded</span>
+        </div>
+      </section>
+
+      <!-- Emergency Mode -->
+      <section class="section-card">
+        <div class="section-label">
+          <span>Emergency Response</span>
+          <span style="font-size:10px;color:#FF6B84;text-transform:none;">Siren priority</span>
+        </div>
+
+        <div class="grid-2">
+          <button id="btnEmergency" class="btn btn-emergency" aria-pressed="false" title="Toggle priority emergency routing (1.0 / 1.2 / 1.5×)">
+            🚑 Emergency
+          </button>
+          <button id="btnNearestHospital" class="btn btn-sm" title="Run Dijkstra to all hospitals and pick fastest">
+            🏥 Nearest Hosp.
+          </button>
+        </div>
+
+        <div class="field-group" id="emergencyTypeWrap">
+          <span class="field-label">Emergency Unit</span>
+          <div class="segmented" role="group" aria-label="Emergency vehicle type">
+            <button type="button" data-emg="ambulance" class="active">🚑 Ambulance</button>
+            <button type="button" data-emg="fire">🚒 Fire Engine</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Dynamic Network Editing -->
+      <section class="section-card">
+        <div class="section-label">
+          <span>Network Editor</span>
+          <span style="font-size:10px;color:var(--text-muted);text-transform:none;">Shortcut: E</span>
+        </div>
+
+        <div class="grid-3">
+          <button id="btnEditMode" class="btn btn-sm" aria-pressed="false" title="Toggle interactive graph editing (E)">
+            ✎ Edit
+          </button>
+          <button id="btnUndo" class="btn btn-sm" disabled title="Undo last network edit">↶ Undo</button>
+          <button id="btnRedo" class="btn btn-sm" disabled title="Redo network edit">↷ Redo</button>
+        </div>
+      </section>
+    </aside>
+
+    <!-- CENTRE: GRAPH MAP CANVAS -->
+    <section class="map-stage" aria-label="Interactive City Traffic Graph">
+      <canvas id="cityCanvas" aria-label="FlowCity Road Network Map"></canvas>
+
+      <!-- Top Map HUD -->
+      <div class="map-hud-top">
+        <div class="hud-pill-bar">
+          <span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-secondary);">Weights</span>
+          <div class="segmented" role="group" aria-label="Road label display mode" style="min-width:210px;">
+            <button type="button" data-chip="distance">km</button>
+            <button type="button" data-chip="time">min</button>
+            <button type="button" data-chip="weighted" class="active">Weighted</button>
+            <button type="button" data-chip="off">Hide</button>
+          </div>
+        </div>
+
+        <div class="hud-pill-bar" id="healthHud">
+          <span style="font-size:11px;font-weight:600;color:var(--text-secondary);">Network</span>
+          <span id="topHealthBadge" class="health-badge health-smooth">Smooth</span>
+        </div>
+      </div>
+
+      <!-- Emergency Comparison Pill -->
+      <div id="emergencyBanner" class="emergency-banner" role="status">
+        <span>🚨 Siren Priority Active</span>
+        <span id="emergencyCompareText">Normal: 14 min vs Emergency: 8 min — saves 6 min</span>
+      </div>
+
+      <!-- Edit Mode Floating Toolbar -->
+      <div id="editToolbar" class="edit-toolbar" role="toolbar" aria-label="Graph editing tools">
+        <div class="section-label">
+          <span>Edit Tools</span>
+          <button id="btnCloseEdit" class="btn btn-sm" style="padding:2px 6px;">Done</button>
+        </div>
+        <button class="btn btn-sm active-toggle" data-tool="move" title="Drag intersections to reposition">✋ Move / Drag</button>
+        <button class="btn btn-sm" data-tool="add-node" title="Click empty map space to add intersection">＋ Add Intersection</button>
+        <button class="btn btn-sm" data-tool="add-edge" title="Click node A then node B to connect">⟋ Add Road</button>
+        <button class="btn btn-sm btn-danger" data-tool="delete" title="Click a node or road to delete">🗑 Delete</button>
+        <div id="editHint" style="font-size:11px;color:var(--text-secondary);line-height:1.35;padding-top:2px;">
+          Drag any intersection to reshape roads.
+        </div>
+      </div>
+
+      <!-- Disconnected Empty-State Card -->
+      <div id="disconnectedBanner" class="disconnected-banner" role="alert">
+        <div style="font-size:22px;margin-bottom:4px;">⛔</div>
+        <div style="font-weight:700;font-size:14px;margin-bottom:4px;" id="disconnectedTitle">No available path</div>
+        <div style="font-size:12px;color:var(--text-secondary);line-height:1.45;" id="disconnectedSub">
+          The network is disconnected between Start and Destination. Separate island components are tinted on the map.
+        </div>
+      </div>
+
+      <!-- Bottom Map HUD -->
+      <div class="map-hud-bottom">
+        <div class="legend-card" aria-label="Traffic color legend">
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--traffic-low)"></span>● Low</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--traffic-med)"></span>▲ Med</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--traffic-high)"></span>■ High</span>
+          <span class="legend-item"><span class="legend-swatch" style="border-top:2px dashed var(--traffic-closed);height:0"></span>⛔ Closed</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--route-primary)"></span>Route</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--route-alt)"></span>Alt</span>
+        </div>
+
+        <div class="playback-bar" aria-label="Vehicle animation controls">
+          <button id="btnPlayPause" class="btn btn-sm btn-primary" title="Play / Pause vehicle (Space)">⏸ Pause</button>
+          <button id="btnReplay" class="btn btn-sm" title="Replay route from start">↺</button>
+          <label for="speedSlider" style="font-size:11px;color:var(--text-secondary);font-weight:600;">Speed</label>
+          <input id="speedSlider" type="range" min="0.5" max="3" step="0.25" value="1" style="width:72px;" aria-label="Vehicle playback speed" />
+          <span id="speedLabel" style="font-size:11px;font-family:var(--font-mono);min-width:28px;">1.0×</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT SIDEBAR: DASHBOARD, ROUTES, ALGO -->
+    <aside id="rightSidebar" class="sidebar" aria-label="Route Summary and Algorithm Insights">
+      <!-- Live Summary -->
+      <section class="section-card">
+        <div class="section-label">
+          <span>Route &amp; Network Summary</span>
+          <span id="rightHealthBadge" class="health-badge health-smooth">Smooth</span>
+        </div>
+
+        <div id="routeBreadcrumbs" class="breadcrumb-wrap" aria-live="polite"></div>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-val" id="sumDist">—</span>
+            <span class="stat-lbl">Distance</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-val" id="sumTime">—</span>
+            <span class="stat-lbl">Est. Time</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-val" id="sumHops">—</span>
+            <span class="stat-lbl">Nodes</span>
+          </div>
+        </div>
+
+        <div style="font-size:11.5px;color:var(--text-secondary);display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;" id="sumConditions">
+          <span>Conditions: —</span>
+          <span id="sumAltCount">Alt paths: 0</span>
+        </div>
+
+        <!-- Network Health Bar + Donut -->
+        <div style="display:flex;align-items:center;gap:12px;padding-top:4px;border-top:1px solid var(--border-subtle);">
+          <svg width="46" height="46" viewBox="0 0 46 46" aria-hidden="true" style="flex-shrink:0;">
+            <circle cx="23" cy="23" r="18" fill="none" stroke="var(--border-subtle)" stroke-width="5"></circle>
+            <circle id="healthDonutArc" cx="23" cy="23" r="18" fill="none" stroke="#22C55E" stroke-width="5"
+              stroke-linecap="round" stroke-dasharray="113.1" stroke-dashoffset="20"
+              transform="rotate(-90 23 23)" style="transition:stroke-dashoffset 400ms ease, stroke 400ms ease;"></circle>
+          </svg>
+          <div style="font-size:11.5px;color:var(--text-secondary);line-height:1.45;flex:1;">
+            <div id="netStatsLine1"><strong style="color:var(--text-primary);">30</strong> roads · <strong>0</strong> closed</div>
+            <div id="netStatsLine2">Congested: <strong>0%</strong> · Avg: <strong>1.0×</strong></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Route Comparison -->
+      <section class="section-card">
+        <div class="section-label">
+          <span>Route Comparison (Yen's K-Shortest)</span>
+        </div>
+        <div id="routeCards" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </section>
+
+      <!-- Algorithm Visualizer -->
+      <section class="section-card">
+        <div class="section-label">
+          <span>Algorithm Visualizer</span>
+          <button id="toggleAlgo" class="switch" role="switch" aria-checked="false" aria-label="Show how algorithm works"></button>
+        </div>
+
+        <div class="segmented" role="group" aria-label="Pathfinding algorithm comparison">
+          <button type="button" data-algo="dijkstra" class="active">Dijkstra</button>
+          <button type="button" data-algo="bfs">BFS (Hops)</button>
+          <button type="button" data-algo="astar">A* Search</button>
+        </div>
+        <div id="algoExplain" style="font-size:11px;color:var(--text-secondary);line-height:1.4;">
+          <strong>Dijkstra:</strong> Expands lowest cumulative weighted cost first using a min-priority queue.
+        </div>
+
+        <div id="algoControls" style="display:none;flex-direction:column;gap:8px;">
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button id="btnAlgoStep" class="btn btn-sm btn-primary" title="Advance one algorithm step">Step ▶</button>
+            <button id="btnAlgoAuto" class="btn btn-sm" title="Auto-play steps">▶ Auto</button>
+            <button id="btnAlgoReset" class="btn btn-sm" title="Reset visualizer">↺</button>
+            <input id="algoSpeed" type="range" min="150" max="1200" step="50" value="550" style="flex:1;" aria-label="Algorithm step delay" title="Step speed" />
+          </div>
+          <div id="algoLog" class="algo-log" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <!-- Live Adjacency List (Collapsible) -->
+      <section class="section-card">
+        <button id="btnToggleAdj" class="section-label" style="background:none;border:none;padding:0;cursor:pointer;width:100%;" aria-expanded="false">
+          <span>Graph Adjacency List (Map)</span>
+          <span id="adjCaret">▸ Show</span>
+        </button>
+        <pre id="adjListView" class="adj-list" style="display:none;margin:0;"></pre>
+      </section>
+
+      <!-- Event Timeline -->
+      <section class="section-card">
+        <div class="section-label">
+          <span>Event Timeline</span>
+        </div>
+        <div id="eventTimeline" class="timeline-list"></div>
+      </section>
+    </aside>
+  </main>
+
+  <!-- Mobile / Tablet Bottom Tabs -->
+  <nav class="mobile-tabs" aria-label="Mobile view switcher">
+    <button class="btn btn-sm active-toggle" data-mobile-tab="map">🗺 Map</button>
+    <button class="btn btn-sm" data-mobile-tab="controls">🎛 Controls</button>
+    <button class="btn btn-sm" data-mobile-tab="insights">📊 Insights</button>
+  </nav>
+</div>
+
+<!-- ======================== FLOATING POPOVERS & MODALS ======================== -->
+<div id="roadTooltip" class="road-tooltip" role="tooltip"></div>
+
+<!-- Road Inspector Popover -->
+<div id="roadInspector" class="popover" role="dialog" aria-label="Road Inspector">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+    <strong id="inspTitle" style="font-size:13px;">A ↔ B</strong>
+    <button id="btnCloseInsp" class="btn btn-sm" style="padding:2px 7px;" aria-label="Close inspector">✕</button>
+  </div>
+  <div id="inspMeta" style="font-size:11.5px;color:var(--text-secondary);">2.4 km · Base 5.0 min · Est. 5.0 min</div>
+
+  <div class="field-group">
+    <span class="field-label">Traffic Level</span>
+    <div class="segmented" id="inspTrafficSeg">
+      <button type="button" data-t="low">● Low</button>
+      <button type="button" data-t="medium">▲ Med</button>
+      <button type="button" data-t="high">■ High</button>
+    </div>
+  </div>
+
+  <div class="field-group">
+    <span class="field-label">Road Status</span>
+    <div class="grid-2" id="inspStatusGrid">
+      <button type="button" class="btn btn-sm" data-s="open">✓ Open</button>
+      <button type="button" class="btn btn-sm" data-s="accident">🚗💥 Accident</button>
+      <button type="button" class="btn btn-sm" data-s="construction">🚧 Work</button>
+      <button type="button" class="btn btn-sm" data-s="closed">⛔ Closed</button>
+    </div>
+  </div>
+
+  <button id="btnReopenRoad" class="btn btn-sm btn-primary" style="display:none;">✓ Reopen Road</button>
+</div>
+
+<!-- Inline Add Node / Edge Popover -->
+<div id="inlineEditPopover" class="popover" style="width:235px;" role="dialog" aria-label="Create graph element">
+  <div id="inlineEditTitle" style="font-size:12.5px;font-weight:700;">New Intersection</div>
+  <div id="inlineNodeFields" style="display:none;flex-direction:column;gap:8px;">
+    <input id="newNodeName" type="text" placeholder="e.g. Harbor Plaza" maxlength="28" />
+    <div class="grid-2">
+      <button id="btnConfirmNode" class="btn btn-sm btn-primary">Add</button>
+      <button id="btnCancelInline" class="btn btn-sm">Cancel</button>
+    </div>
+  </div>
+  <div id="inlineEdgeFields" style="display:none;flex-direction:column;gap:8px;">
+    <div id="newEdgeInfo" style="font-size:11.5px;color:var(--text-secondary);"></div>
+    <div class="grid-2">
+      <button id="btnAddTwoWay" class="btn btn-sm btn-primary">↔ Two-Way</button>
+      <button id="btnAddOneWay" class="btn btn-sm">→ One-Way</button>
+    </div>
+    <button id="btnCancelInline2" class="btn btn-sm">Cancel</button>
+  </div>
+</div>
+
+<!-- In-page Confirmation Modal (never uses window.confirm) -->
+<div id="confirmModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+  <div class="modal" style="max-width:390px;">
+    <strong id="confirmTitle" style="font-size:15px;">Confirm Deletion</strong>
+    <p id="confirmBody" style="margin:0;font-size:13px;color:var(--text-secondary);line-height:1.5;"></p>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button id="btnConfirmCancel" class="btn btn-sm">Cancel</button>
+      <button id="btnConfirmOk" class="btn btn-sm btn-danger">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- Onboarding & Help Modal -->
+<div id="helpModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <div class="brand-logo" style="width:32px;height:32px;font-size:13px;">FC</div>
+        <div>
+          <strong id="helpTitle" style="font-size:16px;">Welcome to FlowCity</strong>
+          <div style="font-size:11.5px;color:var(--text-secondary);">Interactive Graph Algorithms &amp; Urban Traffic (SDG 11)</div>
+        </div>
+      </div>
+      <button id="btnCloseHelp" class="btn btn-sm" aria-label="Close help">✕</button>
+    </div>
+
+    <div class="step-pill">
+      <div class="step-num">1</div>
+      <div>
+        <strong style="font-size:13px;">Pick Start &amp; Destination</strong>
+        <div style="font-size:12px;color:var(--text-secondary);">Click any two intersections on the map (or use the dropdowns) to compute the fastest route with Dijkstra &amp; Yen's alternatives.</div>
+      </div>
+    </div>
+
+    <div class="step-pill">
+      <div class="step-num">2</div>
+      <div>
+        <strong style="font-size:13px;">Click a Road to Simulate Congestion or Incidents</strong>
+        <div style="font-size:12px;color:var(--text-secondary);">Raise traffic (Low / Med / High) or trigger an Accident/Closure and watch FlowCity dynamically reroute around bottlenecks.</div>
+      </div>
+    </div>
+
+    <div class="step-pill">
+      <div class="step-num">3</div>
+      <div>
+        <strong style="font-size:13px;">Explore the Algorithm &amp; Emergency Priority</strong>
+        <div style="font-size:12px;color:var(--text-secondary);">Enable <em>Algorithm Visualizer</em> to step through Dijkstra vs BFS, or toggle <em>Emergency Mode</em> to see siren lane clearance!</div>
+      </div>
+    </div>
+
+    <div style="font-size:11.5px;color:var(--text-secondary);background:var(--surface-card);padding:10px 12px;border-radius:10px;border:1px solid var(--border-subtle);">
+      <strong style="color:var(--text-primary);">Keyboard Shortcuts:</strong>
+      <span style="margin-left:6px;"><kbd>Space</kbd> Play/Pause</span> ·
+      <span><kbd>E</kbd> Edit Mode</span> ·
+      <span><kbd>R</kbd> Reset Network</span> ·
+      <span><kbd>Esc</kbd> Close Popovers</span>
+    </div>
+
+    <div style="display:flex;justify-content:flex-end;">
+      <button id="btnStartExploring" class="btn btn-primary">Start Exploring →</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast Container -->
+<div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* =========================================================================
+     1. DATA STRUCTURES: MinPriorityQueue & Weighted Graph
+     ========================================================================= */
+  class MinPriorityQueue {
+    constructor() {
+      this.heap = [];
+    }
+    get size() { return this.heap.length; }
+    isEmpty() { return this.heap.length === 0; }
+
+    push(item, priority) {
+      this.heap.push({ item, priority });
+      this._bubbleUp(this.heap.length - 1);
+    }
+
+    pop() {
+      if (this.heap.length === 0) return null;
+      const top = this.heap[0];
+      const end = this.heap.pop();
+      if (this.heap.length > 0) {
+        this.heap[0] = end;
+        this._sinkDown(0);
+      }
+      return top;
+    }
+
+    _bubbleUp(idx) {
+      const node = this.heap[idx];
+      while (idx > 0) {
+        const parentIdx = (idx - 1) >> 1;
+        const parent = this.heap[parentIdx];
+        if (node.priority >= parent.priority) break;
+        this.heap[idx] = parent;
+        idx = parentIdx;
+      }
+      this.heap[idx] = node;
+    }
+
+    _sinkDown(idx) {
+      const len = this.heap.length;
+      const node = this.heap[idx];
+      while (true) {
+        const left = (idx << 1) + 1;
+        const right = left + 1;
+        let smallest = idx;
+        if (left < len && this.heap[left].priority < this.heap[smallest].priority) smallest = left;
+        if (right < len && this.heap[right].priority < this.heap[smallest].priority) smallest = right;
+        if (smallest === idx) break;
+        this.heap[idx] = this.heap[smallest];
+        idx = smallest;
+      }
+      this.heap[idx] = node;
+    }
+  }
+
+  class Graph {
+    constructor() {
+      this.vertices = new Map(); // id -> { id, label, x, y, type, icon }
+      this.adj = new Map();      // id -> Map<toId, edgeObj>
+    }
+
+    addVertex(id, data) {
+      this.vertices.set(id, { id, ...data });
+      if (!this.adj.has(id)) this.adj.set(id, new Map());
+    }
+
+    removeVertex(id) {
+      if (!this.vertices.has(id)) return false;
+      this.vertices.delete(id);
+      this.adj.delete(id);
+      for (const [, neighbors] of this.adj) {
+        neighbors.delete(id);
+      }
+      return true;
+    }
+
+    addEdge(from, to, data) {
+      if (!this.vertices.has(from) || !this.vertices.has(to)) return;
+      const edge = {
+        id: data.id || `${from}__${to}`,
+        groupId: data.groupId || (data.isOneWay ? `${from}__${to}` : [from, to].sort().join('__')),
+        from,
+        to,
+        distance: data.distance,
+        baseTime: data.baseTime,
+        trafficLevel: data.trafficLevel || 'low', // 'low' | 'medium' | 'high'
+        status: data.status || 'open',            // 'open' | 'closed' | 'construction' | 'accident'
+        capacity: data.capacity || 400,
+        isOneWay: Boolean(data.isOneWay),
+        curveSeed: data.curveSeed ?? 0
+      };
+      this.adj.get(from).set(to, edge);
+      if (!edge.isOneWay) {
+        const revEdge = {
+          ...edge,
+          id: `${to}__${from}`,
+          from: to,
+          to: from
+        };
+        this.adj.get(to).set(from, revEdge);
+      }
+    }
+
+    removeEdge(from, to) {
+      const e = this.adj.get(from)?.get(to);
+      if (!e) return false;
+      this.adj.get(from).delete(to);
+      if (!e.isOneWay) {
+        this.adj.get(to)?.delete(from);
+      }
+      return true;
+    }
+
+    updateEdge(from, to, patch) {
+      const e = this.adj.get(from)?.get(to);
+      if (!e) return false;
+      Object.assign(e, patch);
+      if (!e.isOneWay) {
+        const rev = this.adj.get(to)?.get(from);
+        if (rev) Object.assign(rev, patch);
+      }
+      return true;
+    }
+
+    getNeighbors(id) {
+      const m = this.adj.get(id);
+      return m ? Array.from(m.values()) : [];
+    }
+
+    /** Returns unique visual road segments (deduplicating undirected pairs) */
+    getUniqueRoads() {
+      const seen = new Set();
+      const roads = [];
+      for (const [, edges] of this.adj) {
+        for (const edge of edges.values()) {
+          const key = edge.isOneWay ? edge.id : edge.groupId;
+          if (!seen.has(key)) {
+            seen.add(key);
+            roads.push(edge);
+          }
+        }
+      }
+      return roads;
+    }
+
+    cloneSnapshot() {
+      return {
+        vertices: Array.from(this.vertices.values()).map(v => ({ ...v })),
+        edges: this.getUniqueRoads().map(e => ({ ...e }))
+      };
+    }
+
+    loadSnapshot(snap) {
+      this.vertices.clear();
+      this.adj.clear();
+      for (const v of snap.vertices) this.addVertex(v.id, v);
+      for (const e of snap.edges) this.addEdge(e.from, e.to, e);
+    }
+
+    /* =======================================================================
+       2. GRAPH ALGORITHMS: Edge Weighting, Dijkstra, BFS, A*, Yen's, Components
+       ======================================================================= */
+    static getTrafficMultiplier(level, isEmergency = false) {
+      if (isEmergency) {
+        return level === 'high' ? 1.5 : level === 'medium' ? 1.2 : 1.0;
+      }
+      return level === 'high' ? 3.0 : level === 'medium' ? 1.8 : 1.0;
+    }
+
+    edgeWeight(edge, { weightMode = 'traffic', isEmergency = false } = {}) {
+      if (!edge || edge.status !== 'open') return Infinity;
+      if (weightMode === 'distance') return edge.distance;
+      if (weightMode === 'time') return edge.baseTime;
+      return +(edge.baseTime * Graph.getTrafficMultiplier(edge.trafficLevel, isEmergency)).toFixed(3);
+    }
+
+    dijkstra(startId, endId, options = {}) {
+      const {
+        weightMode = 'traffic',
+        isEmergency = false,
+        excludedEdges = null,
+        excludedNodes = null,
+        recordSteps = false
+      } = options;
+
+      if (!this.vertices.has(startId) || !this.vertices.has(endId)) return null;
+
+      const dist = new Map();
+      const prev = new Map();
+      const visited = new Set();
+      const pq = new MinPriorityQueue();
+      const steps = [];
+
+      for (const id of this.vertices.keys()) dist.set(id, Infinity);
+      dist.set(startId, 0);
+      pq.push(startId, 0);
+
+      const snapshotDist = () => Object.fromEntries(dist);
+      const snapshotPrev = () => Object.fromEntries(prev);
+      const vLabel = (id) => this.vertices.get(id)?.label || id;
+
+      if (recordSteps) {
+        steps.push({
+          type: 'init',
+          current: startId,
+          visited: [],
+          frontier: [startId],
+          distances: snapshotDist(),
+          prev: snapshotPrev(),
+          log: `Start at ${vLabel(startId)} (dist = 0.0). All other nodes = ∞.`
+        });
+      }
+
+      while (!pq.isEmpty()) {
+        const { item: u, priority: d } = pq.pop();
+        if (visited.has(u)) continue;
+        if (excludedNodes && excludedNodes.has(u) && u !== startId) continue;
+        visited.add(u);
+
+        if (recordSteps) {
+          steps.push({
+            type: 'visit',
+            current: u,
+            visited: Array.from(visited),
+            frontier: pq.heap.map(h => h.item),
+            distances: snapshotDist(),
+            prev: snapshotPrev(),
+            log: `Visiting ${vLabel(u)} (dist ${d.toFixed(1)}).`
+          });
+        }
+
+        if (u === endId) break;
+
+        for (const edge of this.getNeighbors(u)) {
+          const v = edge.to;
+          if (visited.has(v)) continue;
+          if (excludedNodes && excludedNodes.has(v)) continue;
+          if (excludedEdges && excludedEdges.has(`${u}__${v}`)) continue;
+
+          const w = this.edgeWeight(edge, { weightMode, isEmergency });
+          if (!Number.isFinite(w)) continue;
+
+          const alt = dist.get(u) + w;
+          const old = dist.get(v);
+          if (alt < old) {
+            dist.set(v, alt);
+            prev.set(v, u);
+            pq.push(v, alt);
+            if (recordSteps) {
+              steps.push({
+                type: 'relax',
+                current: u,
+                neighbor: v,
+                activeEdge: { from: u, to: v },
+                visited: Array.from(visited),
+                frontier: pq.heap.map(h => h.item),
+                distances: snapshotDist(),
+                prev: snapshotPrev(),
+                log: `Checking ${vLabel(v)}: ${d.toFixed(1)} + ${w.toFixed(1)} = ${alt.toFixed(1)} < ${Number.isFinite(old) ? old.toFixed(1) : '∞'} → update.`
+              });
+            }
+          } else if (recordSteps) {
+            steps.push({
+              type: 'skip',
+              current: u,
+              neighbor: v,
+              activeEdge: { from: u, to: v },
+              visited: Array.from(visited),
+              frontier: pq.heap.map(h => h.item),
+              distances: snapshotDist(),
+              prev: snapshotPrev(),
+              log: `Checking ${vLabel(v)}: ${d.toFixed(1)} + ${w.toFixed(1)} = ${alt.toFixed(1)} ≥ ${old.toFixed(1)} → keep.`
+            });
+          }
+        }
+      }
+
+      if (!Number.isFinite(dist.get(endId))) {
+        if (recordSteps) {
+          steps.push({
+            type: 'not_found',
+            current: null,
+            visited: Array.from(visited),
+            frontier: [],
+            distances: snapshotDist(),
+            prev: snapshotPrev(),
+            log: `Queue empty — ${vLabel(endId)} is unreachable from ${vLabel(startId)}.`
+          });
+        }
+        return recordSteps ? { path: null, steps } : null;
+      }
+
+      const nodes = [];
+      let cur = endId;
+      while (cur !== undefined) {
+        nodes.unshift(cur);
+        cur = prev.get(cur);
+      }
+      const metrics = this.evaluatePath(nodes, { weightMode, isEmergency });
+      if (recordSteps) {
+        steps.push({
+          type: 'found',
+          current: endId,
+          visited: Array.from(visited),
+          frontier: [],
+          distances: snapshotDist(),
+          prev: snapshotPrev(),
+          path: nodes,
+          log: `Reached ${vLabel(endId)}! Cost ${dist.get(endId).toFixed(1)} across ${nodes.length} intersections.`
+        });
+        return { path: metrics, steps };
+      }
+      return metrics;
+    }
+
+    bfs(startId, endId, options = {}) {
+      const { weightMode = 'traffic', isEmergency = false, recordSteps = false } = options;
+      if (!this.vertices.has(startId) || !this.vertices.has(endId)) return null;
+
+      const queue = [startId];
+      const visited = new Set([startId]);
+      const prev = new Map();
+      const hops = new Map([[startId, 0]]);
+      const steps = [];
+      const vLabel = (id) => this.vertices.get(id)?.label || id;
+
+      if (recordSteps) {
+        steps.push({
+          type: 'init',
+          current: startId,
+          visited: [startId],
+          frontier: [startId],
+          distances: Object.fromEntries(hops),
+          prev: {},
+          log: `BFS Start at ${vLabel(startId)} (0 hops). Ignores road traffic & lengths.`
+        });
+      }
+
+      let found = startId === endId;
+      while (queue.length > 0 && !found) {
+        const u = queue.shift();
+        if (recordSteps) {
+          steps.push({
+            type: 'visit',
+            current: u,
+            visited: Array.from(visited),
+            frontier: [...queue],
+            distances: Object.fromEntries(hops),
+            prev: Object.fromEntries(prev),
+            log: `Dequeue ${vLabel(u)} (${hops.get(u)} hops).`
+          });
+        }
+
+        for (const edge of this.getNeighbors(u)) {
+          if (edge.status !== 'open') continue;
+          const v = edge.to;
+          if (!visited.has(v)) {
+            visited.add(v);
+            prev.set(v, u);
+            hops.set(v, hops.get(u) + 1);
+            queue.push(v);
+            if (recordSteps) {
+              steps.push({
+                type: 'relax',
+                current: u,
+                neighbor: v,
+                activeEdge: { from: u, to: v },
+                visited: Array.from(visited),
+                frontier: [...queue],
+                distances: Object.fromEntries(hops),
+                prev: Object.fromEntries(prev),
+                log: `Discovered ${vLabel(v)} at ${hops.get(v)} hops from start.`
+              });
+            }
+            if (v === endId) { found = true; break; }
+          }
+        }
+      }
+
+      if (!found) {
+        if (recordSteps) {
+          steps.push({
+            type: 'not_found',
+            current: null,
+            visited: Array.from(visited),
+            frontier: [],
+            distances: Object.fromEntries(hops),
+            prev: Object.fromEntries(prev),
+            log: `BFS finished — ${vLabel(endId)} is unreachable.`
+          });
+        }
+        return recordSteps ? { path: null, steps } : null;
+      }
+
+      const nodes = [];
+      let cur = endId;
+      while (cur !== undefined) {
+        nodes.unshift(cur);
+        cur = prev.get(cur);
+      }
+      const metrics = this.evaluatePath(nodes, { weightMode, isEmergency });
+      if (recordSteps) {
+        steps.push({
+          type: 'found',
+          current: endId,
+          visited: Array.from(visited),
+          frontier: [],
+          distances: Object.fromEntries(hops),
+          prev: Object.fromEntries(prev),
+          path: nodes,
+          log: `BFS found ${nodes.length - 1}-hop path to ${vLabel(endId)}.`
+        });
+        return { path: metrics, steps };
+      }
+      return metrics;
+    }
+
+    aStar(startId, endId, options = {}) {
+      const { weightMode = 'traffic', isEmergency = false, recordSteps = false } = options;
+      if (!this.vertices.has(startId) || !this.vertices.has(endId)) return null;
+
+      const endV = this.vertices.get(endId);
+      // Admissible heuristic: straight-line pixel distance scaled conservatively below min edge cost
+      const heuristic = (id) => {
+        const v = this.vertices.get(id);
+        const px = Math.hypot(v.x - endV.x, v.y - endV.y);
+        const km = px / 95;
+        return weightMode === 'distance' ? km * 0.8 : km * 1.4;
+      };
+
+      const gScore = new Map();
+      const prev = new Map();
+      const closed = new Set();
+      const pq = new MinPriorityQueue();
+      const steps = [];
+      const vLabel = (id) => this.vertices.get(id)?.label || id;
+
+      for (const id of this.vertices.keys()) gScore.set(id, Infinity);
+      gScore.set(startId, 0);
+      pq.push(startId, heuristic(startId));
+
+      if (recordSteps) {
+        steps.push({
+          type: 'init',
+          current: startId,
+          visited: [],
+          frontier: [startId],
+          distances: Object.fromEntries(gScore),
+          prev: {},
+          log: `A* Start at ${vLabel(startId)} using straight-line heuristic toward ${vLabel(endId)}.`
+        });
+      }
+
+      while (!pq.isEmpty()) {
+        const { item: u } = pq.pop();
+        if (closed.has(u)) continue;
+        closed.add(u);
+
+        if (recordSteps) {
+          steps.push({
+            type: 'visit',
+            current: u,
+            visited: Array.from(closed),
+            frontier: pq.heap.map(h => h.item),
+            distances: Object.fromEntries(gScore),
+            prev: Object.fromEntries(prev),
+            log: `A* expanding ${vLabel(u)} (g = ${gScore.get(u).toFixed(1)}, h = ${heuristic(u).toFixed(1)}).`
+          });
+        }
+
+        if (u === endId) break;
+
+        for (const edge of this.getNeighbors(u)) {
+          const v = edge.to;
+          if (closed.has(v)) continue;
+          const w = this.edgeWeight(edge, { weightMode, isEmergency });
+          if (!Number.isFinite(w)) continue;
+
+          const tentativeG = gScore.get(u) + w;
+          if (tentativeG < gScore.get(v)) {
+            prev.set(v, u);
+            gScore.set(v, tentativeG);
+            const f = tentativeG + heuristic(v);
+            pq.push(v, f);
+            if (recordSteps) {
+              steps.push({
+                type: 'relax',
+                current: u,
+                neighbor: v,
+                activeEdge: { from: u, to: v },
+                visited: Array.from(closed),
+                frontier: pq.heap.map(h => h.item),
+                distances: Object.fromEntries(gScore),
+                prev: Object.fromEntries(prev),
+                log: `Update ${vLabel(v)}: g=${tentativeG.toFixed(1)}, f=${f.toFixed(1)}.`
+              });
+            }
+          }
+        }
+      }
+
+      if (!Number.isFinite(gScore.get(endId))) {
+        return recordSteps ? { path: null, steps } : null;
+      }
+
+      const nodes = [];
+      let cur = endId;
+      while (cur !== undefined) {
+        nodes.unshift(cur);
+        cur = prev.get(cur);
+      }
+      const metrics = this.evaluatePath(nodes, { weightMode, isEmergency });
+      if (recordSteps) {
+        steps.push({
+          type: 'found',
+          current: endId,
+          visited: Array.from(closed),
+          frontier: [],
+          distances: Object.fromEntries(gScore),
+          prev: Object.fromEntries(prev),
+          path: nodes,
+          log: `A* reached ${vLabel(endId)} visiting only ${closed.size} intersections.`
+        });
+        return { path: metrics, steps };
+      }
+      return metrics;
+    }
+
+    evaluatePath(nodes, { weightMode = 'traffic', isEmergency = false } = {}) {
+      let totalDistance = 0;
+      let estimatedTime = 0;
+      let baseTimeSum = 0;
+      let weightCost = 0;
+      const edges = [];
+      const counts = { low: 0, medium: 0, high: 0 };
+
+      for (let i = 0; i < nodes.length - 1; i++) {
+        const edge = this.adj.get(nodes[i])?.get(nodes[i + 1]);
+        if (!edge) return null;
+        edges.push(edge);
+        totalDistance += edge.distance;
+        baseTimeSum += edge.baseTime;
+        const mult = Graph.getTrafficMultiplier(edge.trafficLevel, isEmergency);
+        estimatedTime += edge.baseTime * mult;
+        weightCost += this.edgeWeight(edge, { weightMode, isEmergency });
+        counts[edge.trafficLevel]++;
+      }
+
+      const congestionScore = edges.length
+        ? Math.round(((counts.low * 1 + counts.medium * 2 + counts.high * 3) / (edges.length * 3)) * 100)
+        : 0;
+
+      return {
+        nodes,
+        edges,
+        totalDistance: +totalDistance.toFixed(2),
+        estimatedTime: +estimatedTime.toFixed(1),
+        baseTimeSum: +baseTimeSum.toFixed(1),
+        weightCost: +weightCost.toFixed(2),
+        counts,
+        congestionScore,
+        key: nodes.join('>')
+      };
+    }
+
+    /** Yen's K-Shortest Loopless Paths */
+    kShortestPaths(startId, endId, k = 3, options = {}) {
+      if (startId === endId) {
+        const selfPath = this.evaluatePath([startId], options);
+        return selfPath ? [selfPath] : [];
+      }
+
+      const A = [];
+      const first = this.dijkstra(startId, endId, options);
+      if (!first) return [];
+      A.push(first);
+
+      const candidates = [];
+      const candidateKeys = new Set([first.key]);
+
+      for (let ki = 1; ki < k; ki++) {
+        const prevNodes = A[ki - 1].nodes;
+        for (let i = 0; i < prevNodes.length - 1; i++) {
+          const spurNode = prevNodes[i];
+          const rootNodes = prevNodes.slice(0, i + 1);
+
+          const excludedEdges = new Set();
+          for (const p of A) {
+            if (p.nodes.length > i + 1 && p.nodes.slice(0, i + 1).every((n, idx) => n === rootNodes[idx])) {
+              excludedEdges.add(`${p.nodes[i]}__${p.nodes[i + 1]}`);
+            }
+          }
+
+          const excludedNodes = new Set(rootNodes.slice(0, -1));
+          const spurPath = this.dijkstra(spurNode, endId, {
+            ...options,
+            excludedEdges,
+            excludedNodes
+          });
+
+          if (spurPath) {
+            const totalNodes = rootNodes.slice(0, -1).concat(spurPath.nodes);
+            const totalKey = totalNodes.join('>');
+            if (!candidateKeys.has(totalKey)) {
+              const evaluated = this.evaluatePath(totalNodes, options);
+              if (evaluated) {
+                candidateKeys.add(totalKey);
+                candidates.push(evaluated);
+              }
+            }
+          }
+        }
+
+        if (candidates.length === 0) break;
+        candidates.sort((a, b) => a.weightCost - b.weightCost || a.estimatedTime - b.estimatedTime || a.totalDistance - b.totalDistance);
+        A.push(candidates.shift());
+      }
+
+      return A;
+    }
+
+    /** Undirected connected components over OPEN roads (for network-split tinting) */
+    getConnectedComponents() {
+      const compMap = new Map();
+      let compId = 0;
+      const openUndirected = new Map();
+      for (const id of this.vertices.keys()) openUndirected.set(id, new Set());
+      for (const edge of this.getUniqueRoads()) {
+        if (edge.status === 'open') {
+          openUndirected.get(edge.from)?.add(edge.to);
+          openUndirected.get(edge.to)?.add(edge.from);
+        }
+      }
+
+      for (const start of this.vertices.keys()) {
+        if (compMap.has(start)) continue;
+        const queue = [start];
+        compMap.set(start, compId);
+        while (queue.length) {
+          const u = queue.shift();
+          for (const v of openUndirected.get(u)) {
+            if (!compMap.has(v)) {
+              compMap.set(v, compId);
+              queue.push(v);
+            }
+          }
+        }
+        compId++;
+      }
+      return { compMap, count: compId };
+    }
+  }
+
+  /* =========================================================================
+     3. DEFAULT CITY NETWORK & SCENARIO PRESETS
+     ========================================================================= */
+  const VIRTUAL_W = 1000;
+  const VIRTUAL_H = 640;
+
+  const CITY_VERTICES = [
+    { id: 'airport', label: 'Airport', x: 105, y: 115, type: 'airport', icon: '✈' },
+    { id: 'north_hosp', label: 'Northside Hospital', x: 255, y: 95, type: 'hospital', icon: '✚' },
+    { id: 'tech_park', label: 'Tech Park', x: 310, y: 215, type: 'tech', icon: '⌘' },
+    { id: 'central_park', label: 'Central Park', x: 435, y: 135, type: 'park', icon: '♣' },
+    { id: 'industrial', label: 'Industrial Area', x: 120, y: 340, type: 'industrial', icon: '⚙' },
+    { id: 'metro_hub', label: 'Metro Hub', x: 475, y: 290, type: 'transit', icon: 'M' },
+    { id: 'central_stn', label: 'Central Station', x: 400, y: 420, type: 'station', icon: '🚆' },
+    { id: 'university', label: 'University', x: 245, y: 455, type: 'school', icon: '🎓' },
+    { id: 'school_zone', label: 'School Zone', x: 165, y: 555, type: 'school', icon: '🏫' },
+    { id: 'old_town', label: 'Old Town Market', x: 365, y: 555, type: 'market', icon: '⚑' },
+    { id: 'city_hosp', label: 'City Hospital', x: 645, y: 125, type: 'hospital', icon: '✚' },
+    { id: 'business', label: 'Business District', x: 665, y: 285, type: 'business', icon: '❖' },
+    { id: 'fire_stn', label: 'Fire Station', x: 635, y: 455, type: 'fire', icon: '🔥' },
+    { id: 'stadium', label: 'Stadium', x: 845, y: 145, type: 'stadium', icon: '★' },
+    { id: 'mall', label: 'Shopping Mall', x: 860, y: 325, type: 'mall', icon: '🛍' },
+    { id: 'riverside', label: 'Riverside', x: 790, y: 520, type: 'river', icon: '≈' }
+  ];
+
+  const CITY_ROADS = [
+    ['airport', 'north_hosp', 2.1, 4.0, 'low', 'open', false, 1],
+    ['airport', 'tech_park', 2.9, 5.2, 'medium', 'open', false, -1],
+    ['airport', 'industrial', 3.1, 5.8, 'low', 'open', false, 1],
+    ['north_hosp', 'tech_park', 1.8, 3.6, 'low', 'open', false, 0],
+    ['north_hosp', 'central_park', 2.3, 4.4, 'low', 'open', false, -1],
+    ['tech_park', 'central_park', 1.9, 3.8, 'low', 'open', false, 1],
+    ['tech_park', 'metro_hub', 2.4, 4.5, 'medium', 'open', false, 0],
+    ['tech_park', 'industrial', 2.8, 5.4, 'low', 'open', false, -1],
+    ['industrial', 'university', 2.2, 4.3, 'low', 'open', false, 1],
+    ['industrial', 'school_zone', 2.6, 5.0, 'medium', 'open', false, 1],
+    ['school_zone', 'university', 1.6, 3.4, 'low', 'open', true, 1],   // One-way
+    ['school_zone', 'old_town', 2.4, 4.8, 'low', 'open', false, -1],
+    ['university', 'central_stn', 2.0, 4.0, 'medium', 'open', false, 0],
+    ['university', 'old_town', 1.9, 3.9, 'low', 'open', false, 1],
+    ['central_stn', 'metro_hub', 1.9, 3.7, 'medium', 'open', false, -1],
+    ['central_stn', 'old_town', 1.7, 3.5, 'low', 'open', false, 1],
+    ['central_park', 'metro_hub', 2.0, 4.0, 'low', 'open', false, 1],
+    ['central_park', 'city_hosp', 2.7, 5.0, 'low', 'open', false, -1], // North Bridge
+    ['metro_hub', 'business', 2.5, 4.6, 'medium', 'open', false, 0],   // Central Bridge
+    ['central_stn', 'fire_stn', 2.9, 5.5, 'low', 'open', false, 1],    // Midtown Bridge
+    ['old_town', 'fire_stn', 3.2, 6.0, 'low', 'open', false, -1],      // South Bridge
+    ['city_hosp', 'business', 2.0, 4.0, 'low', 'open', false, 1],
+    ['city_hosp', 'stadium', 2.6, 4.9, 'low', 'open', false, -1],
+    ['business', 'stadium', 2.9, 5.4, 'medium', 'open', false, 1],
+    ['business', 'mall', 2.5, 4.7, 'medium', 'open', false, 0],
+    ['business', 'fire_stn', 2.3, 4.4, 'low', 'open', false, -1],
+    ['stadium', 'mall', 2.2, 4.2, 'low', 'open', true, 1],             // One-way
+    ['mall', 'riverside', 2.6, 5.0, 'low', 'open', false, -1],
+    ['fire_stn', 'riverside', 2.4, 4.6, 'low', 'open', false, 0],
+    ['business', 'riverside', 3.1, 5.9, 'low', 'open', false, 1]
+  ];
+
+  function createDefaultGraph() {
+    const g = new Graph();
+    for (const v of CITY_VERTICES) g.addVertex(v.id, v);
+    for (const [from, to, distance, baseTime, trafficLevel, status, isOneWay, curveSeed] of CITY_ROADS) {
+      g.addEdge(from, to, { distance, baseTime, trafficLevel, status, isOneWay, curveSeed, capacity: 450 });
+    }
+    return g;
+  }
+
+  /* =========================================================================
+     4. APPLICATION STATE & HISTORY
+     ========================================================================= */
+  const graph = createDefaultGraph();
+
+  const state = {
+    theme: 'dark',
+    startId: 'central_stn',
+    endId: 'stadium',
+    clickSelectPhase: 'start', // alternates after both selected
+    weightMode: 'traffic',     // 'distance' | 'time' | 'traffic'
+    chipMode: 'weighted',      // 'distance' | 'time' | 'weighted' | 'off'
+    algoMode: 'dijkstra',      // 'dijkstra' | 'bfs' | 'astar'
+
+    routes: [],                // [RouteA, RouteB, RouteC]
+    selectedRouteIndex: 0,
+    hoveredRouteIndex: -1,
+    fadingOldRoute: null,      // { nodes, alpha } for reroute transition
+    disconnectedInfo: null,    // { compMap, count } when disconnected
+
+    isEmergency: false,
+    emergencyType: 'ambulance', // 'ambulance' | 'fire'
+
+    // Vehicle animation
+    playing: true,
+    playbackSpeed: 1.0,
+    vehicle: { edgeIdx: 0, t: 0, x: 0, y: 0, angle: 0, trail: [] },
+    ambientEnabled: true,
+    ambientCars: [],
+
+    // Hover & Inspection
+    hoveredEdgeKey: null,
+    hoveredNodeId: null,
+    inspectedEdge: null,       // { from, to }
+
+    // Network Editing
+    editMode: false,
+    editTool: 'move',          // 'move' | 'add-node' | 'add-edge' | 'delete'
+    pendingEdgeStart: null,
+    draggingNodeId: null,
+    dragStartSnapshot: null,
+    dragMoved: false,
+    pendingInlinePos: null,    // { vx, vy, cx, cy }
+    undoStack: [],
+    redoStack: [],
+
+    // Algorithm Visualizer
+    algoVisEnabled: false,
+    algoSteps: [],
+    algoStepIdx: 0,
+    algoAutoTimer: null,
+    algoStepDelay: 550,
+
+    // Timeline
+    timeline: [],
+
+    // Smooth canvas-to-virtual transform
+    transform: { scale: 1, ox: 0, oy: 0 },
+    pulseClock: 0,
+    reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  };
+
+  /* =========================================================================
+     5. UI ELEMENT REFERENCES & HELPERS
+     ========================================================================= */
+  const $ = (id) => document.getElementById(id);
+  const canvas = $('cityCanvas');
+  const ctx = canvas.getContext('2d');
+
+  function showToast(message, variant = 'info') {
+    const stack = $('toastStack');
+    const el = document.createElement('div');
+    el.className = `toast ${variant}`;
+    el.textContent = message;
+    stack.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = '0';
+      el.style.transform = 'translateX(16px)';
+      el.style.transition = 'all 240ms ease';
+      setTimeout(() => el.remove(), 260);
+    }, 3600);
+  }
+
+  function logEvent(text) {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    state.timeline.unshift({ time: `${hh}:${mm}:${ss}`, text });
+    if (state.timeline.length > 25) state.timeline.pop();
+    renderTimeline();
+  }
+
+  function vLabel(id) {
+    return graph.vertices.get(id)?.label || id;
+  }
+
+  function pushUndoSnapshot(beforeSnap) {
+    state.undoStack.push(beforeSnap || graph.cloneSnapshot());
+    if (state.undoStack.length > 30) state.undoStack.shift();
+    state.redoStack.length = 0;
+    updateUndoButtons();
+  }
+
+  function updateUndoButtons() {
+    $('btnUndo').disabled = state.undoStack.length === 0;
+    $('btnRedo').disabled = state.redoStack.length === 0;
+  }
+
+  /* =========================================================================
+     6. GEOMETRY & BEZIER MATH FOR ROADS
+     ========================================================================= */
+  function getRoadGeometry(edge) {
+    const a = graph.vertices.get(edge.from);
+    const b = graph.vertices.get(edge.to);
+    if (!a || !b) return null;
+
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+
+    // If both A->B and B->A exist as separate one-way roads, separate their curves
+    const hasOppositeOneWay = edge.isOneWay && graph.adj.get(edge.to)?.get(edge.from)?.isOneWay;
+    let offset = 0;
+    if (hasOppositeOneWay) {
+      offset = 22;
+    } else {
+      // Deterministic sign based on sorted IDs so two-way roads share exact curve
+      const sign = edge.from < edge.to ? 1 : -1;
+      offset = (edge.curveSeed || 0) * 15 * (edge.isOneWay ? 1 : sign);
+    }
+
+    const cx = (a.x + b.x) / 2 + nx * offset;
+    const cy = (a.y + b.y) / 2 + ny * offset;
+
+    return { ax: a.x, ay: a.y, bx: b.x, by: b.y, cx, cy, len };
+  }
+
+  function evalQuadBezier(geom, t) {
+    const mt = 1 - t;
+    const x = mt * mt * geom.ax + 2 * mt * t * geom.cx + t * t * geom.bx;
+    const y = mt * mt * geom.ay + 2 * mt * t * geom.cy + t * t * geom.by;
+    const dx = 2 * mt * (geom.cx - geom.ax) + 2 * t * (geom.bx - geom.cx);
+    const dy = 2 * mt * (geom.cy - geom.ay) + 2 * t * (geom.by - geom.cy);
+    return { x, y, angle: Math.atan2(dy, dx), dx, dy };
+  }
+
+  function distToSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const l2 = dx * dx + dy * dy;
+    if (l2 === 0) return Math.hypot(px - x1, py - y1);
+    let t = ((px - x1) * dx + (py - y1) * dy) / l2;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function hitTestRoad(vx, vy) {
+    let bestEdge = null;
+    let bestDist = 13;
+    for (const edge of graph.getUniqueRoads()) {
+      const geom = getRoadGeometry(edge);
+      if (!geom) continue;
+      let prev = evalQuadBezier(geom, 0);
+      for (let i = 1; i <= 14; i++) {
+        const cur = evalQuadBezier(geom, i / 14);
+        const d = distToSegment(vx, vy, prev.x, prev.y, cur.x, cur.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestEdge = edge;
+        }
+        prev = cur;
+      }
+    }
+    return bestEdge;
+  }
+
+  function hitTestNode(vx, vy) {
+    let best = null;
+    let bestDist = 23;
+    for (const v of graph.vertices.values()) {
+      const d = Math.hypot(vx - v.x, vy - v.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = v;
+      }
+    }
+    return best;
+  }
+
+  function clientToVirtual(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    const { scale, ox, oy } = state.transform;
+    return { vx: (x - ox) / scale, vy: (y - oy) / scale, cx: x, cy: y };
+  }
+
+  /* =========================================================================
+     7. PATHFINDING, ROUTE COMPUTATION & ALGO TRACE
+     ========================================================================= */
+  function computeRoutes({ animateRerouteFrom = null } = {}) {
+    if (!graph.vertices.has(state.startId)) state.startId = graph.vertices.keys().next().value;
+    if (!graph.vertices.has(state.endId)) state.endId = Array.from(graph.vertices.keys()).pop();
+
+    const opts = { weightMode: state.weightMode, isEmergency: state.isEmergency };
+    let routes = [];
+
+    if (state.startId && state.endId) {
+      if (state.algoMode === 'bfs') {
+        const bfsRes = graph.bfs(state.startId, state.endId, opts);
+        if (bfsRes) routes = [bfsRes];
+      } else {
+        routes = graph.kShortestPaths(state.startId, state.endId, 3, opts);
+      }
+    }
+
+    if (animateRerouteFrom && animateRerouteFrom.length > 1) {
+      state.fadingOldRoute = { nodes: animateRerouteFrom, alpha: 1.0 };
+    }
+
+    state.routes = routes;
+    state.selectedRouteIndex = 0;
+
+    if (routes.length === 0 && state.startId !== state.endId) {
+      state.disconnectedInfo = graph.getConnectedComponents();
+    } else {
+      state.disconnectedInfo = null;
+    }
+
+    resetVehicleToRoute();
+    updateAlgoSteps();
+    updateEmergencyBanner();
+    renderAllPanels();
+  }
+
+  function resetVehicleToRoute() {
+    const route = state.routes[state.selectedRouteIndex];
+    state.vehicle = { edgeIdx: 0, t: 0, x: 0, y: 0, angle: 0, trail: [] };
+    if (route && route.nodes.length >= 1) {
+      const startV = graph.vertices.get(route.nodes[0]);
+      if (startV) {
+        state.vehicle.x = startV.x;
+        state.vehicle.y = startV.y;
+      }
+    }
+  }
+
+  function updateEmergencyBanner() {
+    const banner = $('emergencyBanner');
+    if (!state.isEmergency || state.startId === state.endId) {
+      banner.classList.remove('visible');
+      return;
+    }
+    const normalRoute = graph.dijkstra(state.startId, state.endId, { weightMode: 'traffic', isEmergency: false });
+    const emgRoute = graph.dijkstra(state.startId, state.endId, { weightMode: 'traffic', isEmergency: true });
+
+    if (normalRoute && emgRoute) {
+      const saved = Math.max(0, +(normalRoute.estimatedTime - emgRoute.estimatedTime).toFixed(1));
+      $('emergencyCompareText').textContent =
+        `Normal: ${normalRoute.estimatedTime} min vs Emergency: ${emgRoute.estimatedTime} min — saves ${saved} min`;
+      banner.classList.add('visible');
+    } else {
+      banner.classList.remove('visible');
+    }
+  }
+
+  function updateAlgoSteps() {
+    stopAlgoAuto();
+    if (!state.startId || !state.endId) {
+      state.algoSteps = [];
+      state.algoStepIdx = 0;
+      return;
+    }
+    const opts = { weightMode: state.weightMode, isEmergency: state.isEmergency, recordSteps: true };
+    let res = null;
+    if (state.algoMode === 'bfs') res = graph.bfs(state.startId, state.endId, opts);
+    else if (state.algoMode === 'astar') res = graph.aStar(state.startId, state.endId, opts);
+    else res = graph.dijkstra(state.startId, state.endId, opts);
+
+    state.algoSteps = res?.steps || [];
+    state.algoStepIdx = 0;
+    renderAlgoLog();
+  }
+
+  function stopAlgoAuto() {
+    if (state.algoAutoTimer) {
+      clearInterval(state.algoAutoTimer);
+      state.algoAutoTimer = null;
+      $('btnAlgoAuto').textContent = '▶ Auto';
+    }
+  }
+
+  /* =========================================================================
+     8. AMBIENT TRAFFIC SIMULATION
+     ========================================================================= */
+  function spawnAmbientCars() {
+    const openRoads = graph.getUniqueRoads().filter(r => r.status === 'open');
+    state.ambientCars = [];
+    if (openRoads.length === 0) return;
+
+    const totalCars = 24;
+    for (let i = 0; i < totalCars; i++) {
+      // Weight selection toward higher-traffic roads for realistic density
+      const weightedPool = [];
+      for (const r of openRoads) {
+        const count = r.trafficLevel === 'high' ? 4 : r.trafficLevel === 'medium' ? 2 : 1;
+        for (let c = 0; c < count; c++) weightedPool.push(r);
+      }
+      const road = weightedPool[Math.floor(Math.random() * weightedPool.length)];
+      const reverse = !road.isOneWay && Math.random() < 0.5;
+      const edge = reverse ? graph.adj.get(road.to)?.get(road.from) || road : road;
+      state.ambientCars.push({
+        from: edge.from,
+        to: edge.to,
+        t: Math.random(),
+        speed: 0.16 + Math.random() * 0.1,
+        yielding: 0,
+        color: ['#94A3B8', '#CBD5E1', '#60A5FA', '#34D399', '#FBBF24'][i % 5]
+      });
+    }
+  }
+
+  function stepAmbientCars(dt) {
+    if (!state.ambientEnabled) return;
+    const emgActive = state.isEmergency && state.routes[state.selectedRouteIndex]?.edges?.length > 0 && state.playing;
+    const vx = state.vehicle.x;
+    const vy = state.vehicle.y;
+
+    for (const car of state.ambientCars) {
+      let edge = graph.adj.get(car.from)?.get(car.to);
+      if (!edge || edge.status !== 'open') {
+        // Relocate to a random open road
+        const open = graph.getUniqueRoads().filter(r => r.status === 'open');
+        if (open.length === 0) continue;
+        const pick = open[Math.floor(Math.random() * open.length)];
+        const rev = !pick.isOneWay && Math.random() < 0.5;
+        edge = rev ? graph.adj.get(pick.to)?.get(pick.from) || pick : pick;
+        car.from = edge.from;
+        car.to = edge.to;
+        car.t = 0;
+      }
+
+      const geom = getRoadGeometry(edge);
+      if (!geom) continue;
+      const pos = evalQuadBezier(geom, car.t);
+
+      // Yielding behavior near emergency vehicle
+      let nearEmg = false;
+      if (emgActive) {
+        const d = Math.hypot(pos.x - vx, pos.y - vy);
+        if (d < 88) nearEmg = true;
+      }
+      car.yielding += ((nearEmg ? 1 : 0) - car.yielding) * Math.min(1, dt * 7);
+
+      const trafficMult = edge.trafficLevel === 'high' ? 0.34 : edge.trafficLevel === 'medium' ? 0.62 : 1.0;
+      const yieldFactor = 1 - car.yielding * 0.78;
+      const lenNorm = 180 / Math.max(80, geom.len);
+      car.t += dt * car.speed * trafficMult * yieldFactor * lenNorm * state.playbackSpeed;
+
+      if (car.t >= 1) {
+        // Pick next open outgoing road from car.to (avoid immediate U-turn when possible)
+        const neighbors = graph.getNeighbors(car.to).filter(n => n.status === 'open');
+        if (neighbors.length > 0) {
+          const nonU = neighbors.filter(n => n.to !== car.from);
+          const pool = nonU.length ? nonU : neighbors;
+          const next = pool[Math.floor(Math.random() * pool.length)];
+          car.from = next.from;
+          car.to = next.to;
+          car.t = 0;
+        } else {
+          car.t = 0;
+        }
+      }
+    }
+  }
+
+  function stepMainVehicle(dt) {
+    const route = state.routes[state.selectedRouteIndex];
+    if (!route || !route.edges || route.edges.length === 0) return;
+
+    if (state.vehicle.edgeIdx >= route.edges.length) {
+      state.vehicle.edgeIdx = 0;
+      state.vehicle.t = 0;
+      state.vehicle.trail = [];
+    }
+
+    const edge = route.edges[state.vehicle.edgeIdx];
+    const geom = getRoadGeometry(edge);
+    if (!geom) return;
+
+    if (state.playing) {
+      const mult = Graph.getTrafficMultiplier(edge.trafficLevel, state.isEmergency);
+      const emgBoost = state.isEmergency ? 1.45 : 1.0;
+      const lenNorm = 210 / Math.max(90, geom.len);
+      const rate = (0.42 * emgBoost * state.playbackSpeed * lenNorm) / mult;
+      state.vehicle.t += dt * rate;
+
+      if (state.vehicle.t >= 1) {
+        state.vehicle.t = 0;
+        state.vehicle.edgeIdx++;
+        if (state.vehicle.edgeIdx >= route.edges.length) {
+          // Smooth pause/loop from start
+          state.vehicle.edgeIdx = 0;
+          state.vehicle.trail = [];
+        }
+      }
+    }
+
+    const activeEdge = route.edges[state.vehicle.edgeIdx];
+    const activeGeom = getRoadGeometry(activeEdge);
+    if (!activeGeom) return;
+    const pt = evalQuadBezier(activeGeom, state.vehicle.t);
+    state.vehicle.x = pt.x;
+    state.vehicle.y = pt.y;
+    state.vehicle.angle = pt.angle;
+
+    if (state.playing) {
+      state.vehicle.trail.push({ x: pt.x, y: pt.y });
+      if (state.vehicle.trail.length > 20) state.vehicle.trail.shift();
+    }
+  }
+
+  /* =========================================================================
+     9. CANVAS RENDERING ENGINE (60FPS)
+     ========================================================================= */
+  const COMPONENT_COLORS = ['#38BDF8', '#F43F5E', '#A78BFA', '#F59E0B', '#10B981'];
+
+  function resizeCanvas() {
+    const parent = canvas.parentElement;
+    const dpr = window.devicePixelRatio || 1;
+    const w = parent.clientWidth;
+    const h = parent.clientHeight;
+    canvas.width = Math.max(1, Math.floor(w * dpr));
+    canvas.height = Math.max(1, Math.floor(h * dpr));
+
+    const pad = 18;
+    const scale = Math.min((w - pad * 2) / VIRTUAL_W, (h - pad * 2) / VIRTUAL_H);
+    const ox = (w - VIRTUAL_W * scale) / 2;
+    const oy = (h - VIRTUAL_H * scale) / 2;
+    state.transform = { scale, ox, oy };
+  }
+
+  function getCSSVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  function getTrafficColor(level) {
+    if (level === 'high') return '#EF4444';
+    if (level === 'medium') return '#F59E0B';
+    return '#22C55E';
+  }
+
+  function drawScene(now) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.width / dpr;
+    const h = canvas.height / dpr;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const { scale, ox, oy } = state.transform;
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+
+    // 1. Subtle Geographic Map Features (River & Central Park Zone)
+    drawGeography();
+
+    // 2. Disconnected Component Halo Tint (if disconnected)
+    if (state.disconnectedInfo && state.disconnectedInfo.count > 1) {
+      drawComponentTints(state.disconnectedInfo.compMap);
+    }
+
+    // 3. Base Roads
+    const roads = graph.getUniqueRoads();
+    for (const edge of roads) {
+      drawRoad(edge, now);
+    }
+
+    // 4. Alternative / Hovered / Old Fading Routes / Active Route
+    drawRoutesOverlay(now);
+
+    // 5. Algorithm Visualizer Step Overlay
+    if (state.algoVisEnabled && state.algoSteps.length > 0) {
+      drawAlgoOverlay(now);
+    }
+
+    // 6. Ambient Vehicles
+    if (state.ambientEnabled) {
+      drawAmbientCars();
+    }
+
+    // 7. Intersections (Nodes)
+    for (const v of graph.vertices.values()) {
+      drawNode(v, now);
+    }
+
+    // 8. Road Weight Chips & Incident Badges (on top of roads, under vehicle)
+    for (const edge of roads) {
+      drawRoadOverlay(edge, now);
+    }
+
+    // 9. Main Route Vehicle + Trail + Siren
+    if (state.routes[state.selectedRouteIndex]?.edges?.length > 0 && !state.algoVisEnabled) {
+      drawMainVehicle(now);
+    }
+
+    ctx.restore();
+  }
+
+  function drawGeography() {
+    // Central Park soft greenery
+    ctx.save();
+    ctx.fillStyle = getCSSVar('--park-fill');
+    ctx.beginPath();
+    ctx.ellipse(435, 138, 72, 48, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Scenic East-West Dividing River
+    ctx.strokeStyle = getCSSVar('--river-fill');
+    ctx.lineWidth = 44;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(540, -25);
+    ctx.bezierCurveTo(568, 175, 520, 390, 545, 665);
+    ctx.stroke();
+
+    ctx.strokeStyle = getCSSVar('--river-stroke');
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawComponentTints(compMap) {
+    ctx.save();
+    for (const v of graph.vertices.values()) {
+      const c = compMap.get(v.id) ?? 0;
+      ctx.fillStyle = COMPONENT_COLORS[c % COMPONENT_COLORS.length] + '22';
+      ctx.beginPath();
+      ctx.arc(v.x, v.y, 44, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawRoad(edge, now) {
+    const geom = getRoadGeometry(edge);
+    if (!geom) return;
+    const isHovered = state.hoveredEdgeKey === edge.id || state.hoveredEdgeKey === edge.groupId;
+    const isInspected = state.inspectedEdge &&
+      ((state.inspectedEdge.from === edge.from && state.inspectedEdge.to === edge.to) ||
+       (!edge.isOneWay && state.inspectedEdge.from === edge.to && state.inspectedEdge.to === edge.from));
+
+    ctx.save();
+    ctx.lineCap = 'round';
+
+    const baseWidth = edge.trafficLevel === 'high' ? 8.5 : edge.trafficLevel === 'medium' ? 6.8 : 5.2;
+
+    if (edge.status !== 'open') {
+      // Closed / Accident / Construction road: dashed grey-red
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.55)';
+      ctx.lineWidth = 5;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.moveTo(geom.ax, geom.ay);
+      ctx.quadraticCurveTo(geom.cx, geom.cy, geom.bx, geom.by);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 12]);
+      ctx.stroke();
+    } else {
+      const color = getTrafficColor(edge.trafficLevel);
+
+      // Subtle red heat pulse on high-traffic roads
+      if (edge.trafficLevel === 'high' && !state.reducedMotion) {
+        const pulse = 0.22 + 0.16 * Math.sin(now * 0.005);
+        ctx.strokeStyle = `rgba(239, 68, 68, ${pulse})`;
+        ctx.lineWidth = baseWidth + 10;
+        ctx.beginPath();
+        ctx.moveTo(geom.ax, geom.ay);
+        ctx.quadraticCurveTo(geom.cx, geom.cy, geom.bx, geom.by);
+        ctx.stroke();
+      }
+
+      if (isHovered || isInspected) {
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+        ctx.lineWidth = baseWidth + 9;
+        ctx.beginPath();
+        ctx.moveTo(geom.ax, geom.ay);
+        ctx.quadraticCurveTo(geom.cx, geom.cy, geom.bx, geom.by);
+        ctx.stroke();
+      }
+
+      // Main road body
+      ctx.strokeStyle = color + 'BB';
+      ctx.lineWidth = baseWidth;
+      ctx.beginPath();
+      ctx.moveTo(geom.ax, geom.ay);
+      ctx.quadraticCurveTo(geom.cx, geom.cy, geom.bx, geom.by);
+      ctx.stroke();
+
+      // Centre lane dash
+      ctx.strokeStyle = state.theme === 'dark' ? 'rgba(11, 16, 32, 0.65)' : 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([6, 7]);
+      ctx.beginPath();
+      ctx.moveTo(geom.ax, geom.ay);
+      ctx.quadraticCurveTo(geom.cx, geom.cy, geom.bx, geom.by);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Directional arrow(s)
+      if (edge.isOneWay) {
+        drawArrowAt(geom, 0.74, '#F8FAFC', 9, false);
+        drawArrowAt(geom, 0.28, '#F8FAFC', 7.5, false);
+      } else {
+        drawArrowAt(geom, 0.72, 'rgba(248,250,252,0.55)', 5.5, false);
+        drawArrowAt(geom, 0.28, 'rgba(248,250,252,0.55)', 5.5, true);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function drawArrowAt(geom, t, color, size, reverse) {
+    const pt = evalQuadBezier(geom, t);
+    const angle = reverse ? pt.angle + Math.PI : pt.angle;
+    ctx.save();
+    ctx.translate(pt.x, pt.y);
+    ctx.rotate(angle);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(size, 0);
+    ctx.lineTo(-size * 0.75, -size * 0.6);
+    ctx.lineTo(-size * 0.45, 0);
+    ctx.lineTo(-size * 0.75, size * 0.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawRoutesOverlay(now) {
+    // Fading blocked old route
+    if (state.fadingOldRoute && state.fadingOldRoute.alpha > 0.02) {
+      const { nodes, alpha } = state.fadingOldRoute;
+      ctx.save();
+      ctx.strokeStyle = `rgba(239, 68, 68, ${alpha * 0.8})`;
+      ctx.lineWidth = 7;
+      ctx.setLineDash([8, 8]);
+      drawPathStroke(nodes);
+      ctx.restore();
+    }
+
+    // Alternative routes in violet (draw unselected/hovered ones gently)
+    state.routes.forEach((r, idx) => {
+      if (idx === state.selectedRouteIndex) return;
+      const isHoveredCard = idx === state.hoveredRouteIndex;
+      ctx.save();
+      ctx.strokeStyle = isHoveredCard ? 'rgba(167, 139, 250, 0.92)' : 'rgba(167, 139, 250, 0.34)';
+      ctx.lineWidth = isHoveredCard ? 6.5 : 4;
+      ctx.setLineDash(isHoveredCard ? [10, 6] : [5, 7]);
+      if (!state.reducedMotion) ctx.lineDashOffset = -(now * 0.03);
+      drawPathStroke(r.nodes);
+      ctx.restore();
+    });
+
+    // Selected active route
+    const active = state.routes[state.selectedRouteIndex];
+    if (active && active.nodes.length > 1) {
+      ctx.save();
+      if (state.isEmergency) {
+        const pulse = state.reducedMotion ? 0.8 : 0.55 + 0.45 * Math.sin(now * 0.01);
+        ctx.shadowColor = '#FF3B5C';
+        ctx.shadowBlur = 18 * pulse + 8;
+        ctx.strokeStyle = `rgba(255, 59, 92, ${0.45 + 0.35 * pulse})`;
+        ctx.lineWidth = 11;
+        drawPathStroke(active.nodes);
+
+        ctx.shadowBlur = 8;
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([12, 10]);
+        if (!state.reducedMotion) ctx.lineDashOffset = -(now * 0.075);
+        drawPathStroke(active.nodes);
+      } else {
+        ctx.shadowColor = '#38BDF8';
+        ctx.shadowBlur = 14;
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.38)';
+        ctx.lineWidth = 11;
+        drawPathStroke(active.nodes);
+
+        ctx.shadowBlur = 8;
+        ctx.strokeStyle = '#38BDF8';
+        ctx.lineWidth = 4.2;
+        ctx.setLineDash([11, 8]);
+        if (!state.reducedMotion) ctx.lineDashOffset = -(now * 0.05);
+        drawPathStroke(active.nodes);
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawPathStroke(nodes) {
+    for (let i = 0; i < nodes.length - 1; i++) {
+      const edge = graph.adj.get(nodes[i])?.get(nodes[i + 1]);
+      if (!edge) continue;
+      const geom = getRoadGeometry(edge);
+      if (!geom) continue;
+      ctx.beginPath();
+      ctx.moveTo(geom.ax, geom.ay);
+      ctx.quadraticCurveTo(geom.cx, geom.cy, geom.bx, geom.by);
+      ctx.stroke();
+    }
+  }
+
+  function drawRoadOverlay(edge, now) {
+    const geom = getRoadGeometry(edge);
+    if (!geom) return;
+    const mid = evalQuadBezier(geom, 0.5);
+
+    // Incident badge on non-open roads
+    if (edge.status !== 'open') {
+      const badgeIcon = edge.status === 'accident' ? '🚗💥' : edge.status === 'construction' ? '🚧' : '⛔';
+      const pulse = state.reducedMotion ? 1 : 1 + 0.1 * Math.sin(now * 0.007);
+      ctx.save();
+      ctx.translate(mid.x, mid.y);
+      ctx.scale(pulse, pulse);
+      ctx.fillStyle = state.theme === 'dark' ? '#1E293B' : '#FFFFFF';
+      ctx.strokeStyle = '#EF4444';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = '13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badgeIcon, 0, 1);
+      ctx.restore();
+      return;
+    }
+
+    if (state.chipMode === 'off') return;
+
+    let text = '';
+    if (state.chipMode === 'distance') text = `${edge.distance} km`;
+    else if (state.chipMode === 'time') text = `${edge.baseTime}m`;
+    else {
+      const mult = Graph.getTrafficMultiplier(edge.trafficLevel, state.isEmergency);
+      text = `${(edge.baseTime * mult).toFixed(1)}m`;
+    }
+
+    ctx.save();
+    ctx.font = '600 10px ' + getCSSVar('--font-sans');
+    const tw = ctx.measureText(text).width + 10;
+    const th = 16;
+    ctx.fillStyle = getCSSVar('--label-bg');
+    ctx.strokeStyle = getTrafficColor(edge.trafficLevel) + '66';
+    ctx.lineWidth = 1;
+    roundRect(ctx, mid.x - tw / 2, mid.y - th / 2, tw, th, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = getCSSVar('--text-primary');
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, mid.x, mid.y + 0.5);
+    ctx.restore();
+  }
+
+  function drawNode(v, now) {
+    const isStart = v.id === state.startId;
+    const isEnd = v.id === state.endId;
+    const isHover = v.id === state.hoveredNodeId;
+    const isPendingEdge = v.id === state.pendingEdgeStart;
+    const r = (isStart || isEnd) ? 18 : 15;
+
+    ctx.save();
+
+    // Gentle pulse ring on start/destination
+    if ((isStart || isEnd || isPendingEdge) && !state.reducedMotion) {
+      const p = (Math.sin(now * 0.005) + 1) * 0.5;
+      ctx.strokeStyle = isStart ? `rgba(34, 197, 94, ${0.5 - p * 0.35})`
+        : isEnd ? `rgba(56, 189, 248, ${0.55 - p * 0.35})`
+        : `rgba(245, 158, 11, 0.7)`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(v.x, v.y, r + 5 + p * 5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    if (isHover) {
+      ctx.shadowColor = '#38BDF8';
+      ctx.shadowBlur = 12;
+    }
+
+    ctx.fillStyle = getCSSVar('--node-bg');
+    ctx.strokeStyle = isStart ? '#22C55E' : isEnd ? '#38BDF8' : isPendingEdge ? '#F59E0B' : getCSSVar('--node-stroke');
+    ctx.lineWidth = (isStart || isEnd || isPendingEdge) ? 3 : 2;
+    ctx.beginPath();
+    ctx.arc(v.x, v.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Special icon or dot
+    if (v.icon && v.type !== 'junction') {
+      ctx.font = v.type === 'hospital' ? 'bold 14px sans-serif' : '13px sans-serif';
+      ctx.fillStyle = v.type === 'hospital' ? '#EF4444' : getCSSVar('--text-primary');
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(v.icon, v.x, v.y + 0.5);
+    } else {
+      ctx.fillStyle = getCSSVar('--text-secondary');
+      ctx.beginPath();
+      ctx.arc(v.x, v.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // S / D Badge
+    if (isStart || isEnd) {
+      const bx = v.x + r * 0.78;
+      const by = v.y - r * 0.78;
+      ctx.fillStyle = isStart ? '#22C55E' : '#38BDF8';
+      ctx.beginPath();
+      ctx.arc(bx, by, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#061326';
+      ctx.font = 'bold 10px ' + getCSSVar('--font-sans');
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(isStart ? 'S' : 'D', bx, by + 0.5);
+    }
+
+    // Node Label
+    ctx.font = '600 11px ' + getCSSVar('--font-sans');
+    const lw = ctx.measureText(v.label).width + 12;
+    const ly = v.y + r + 14;
+    ctx.fillStyle = getCSSVar('--label-bg');
+    roundRect(ctx, v.x - lw / 2, ly - 9, lw, 18, 6);
+    ctx.fill();
+    ctx.fillStyle = getCSSVar('--text-primary');
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(v.label, v.x, ly);
+
+    ctx.restore();
+  }
+
+  function drawAmbientCars() {
+    ctx.save();
+    for (const car of state.ambientCars) {
+      const edge = graph.adj.get(car.from)?.get(car.to);
+      if (!edge || edge.status !== 'open') continue;
+      const geom = getRoadGeometry(edge);
+      if (!geom) continue;
+      const pt = evalQuadBezier(geom, car.t);
+
+      // Lateral pull-over when yielding to emergency vehicle
+      const perpX = -Math.sin(pt.angle);
+      const perpY = Math.cos(pt.angle);
+      const shift = car.yielding * 11;
+
+      ctx.fillStyle = car.color;
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.arc(pt.x + perpX * shift, pt.y + perpY * shift, 3.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawMainVehicle(now) {
+    const { x, y, angle, trail } = state.vehicle;
+    ctx.save();
+
+    // Trail
+    for (let i = 0; i < trail.length; i++) {
+      const tPt = trail[i];
+      const frac = (i + 1) / trail.length;
+      ctx.fillStyle = state.isEmergency
+        ? `rgba(255, 59, 92, ${frac * 0.45})`
+        : `rgba(56, 189, 248, ${frac * 0.42})`;
+      ctx.beginPath();
+      ctx.arc(tPt.x, tPt.y, 2 + frac * 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Emergency siren glow
+    if (state.isEmergency) {
+      const bluePhase = Math.floor(now / 140) % 2 === 0;
+      ctx.fillStyle = bluePhase ? 'rgba(56, 189, 248, 0.35)' : 'rgba(239, 68, 68, 0.38)';
+      ctx.beginPath();
+      ctx.arc(x, y, 22, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Sleek top-down vehicle body rotated to road tangent
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    ctx.shadowColor = state.isEmergency ? '#FF3B5C' : '#38BDF8';
+    ctx.shadowBlur = 10;
+
+    ctx.fillStyle = state.isEmergency ? '#FFFFFF' : '#38BDF8';
+    roundRect(ctx, -11, -6.5, 22, 13, 4);
+    ctx.fill();
+
+    // Windshield & headlights
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#0F172A';
+    roundRect(ctx, -1, -4.5, 6, 9, 2);
+    ctx.fill();
+
+    if (state.isEmergency) {
+      const bluePhase = Math.floor(now / 140) % 2 === 0;
+      ctx.fillStyle = bluePhase ? '#38BDF8' : '#EF4444';
+      ctx.fillRect(-4, -3.5, 3, 7);
+    }
+
+    ctx.restore();
+  }
+
+  function drawAlgoOverlay(now) {
+    const step = state.algoSteps[state.algoStepIdx];
+    if (!step) return;
+    const visitedSet = new Set(step.visited || []);
+    const frontierSet = new Set(step.frontier || []);
+
+    ctx.save();
+    // Highlight predecessor tree
+    if (step.prev) {
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+      ctx.lineWidth = 4;
+      for (const [node, parent] of Object.entries(step.prev)) {
+        const edge = graph.adj.get(parent)?.get(node);
+        if (!edge) continue;
+        const geom = getRoadGeometry(edge);
+        if (!geom) continue;
+        ctx.beginPath();
+        ctx.moveTo(geom.ax, geom.ay);
+        ctx.quadraticCurveTo(geom.cx, geom.cy, geom.bx, geom.by);
+        ctx.stroke();
+      }
+    }
+
+    // Highlight active edge being relaxed
+    if (step.activeEdge) {
+      const edge = graph.adj.get(step.activeEdge.from)?.get(step.activeEdge.to);
+      if (edge) {
+        const geom = getRoadGeometry(edge);
+        if (geom) {
+          ctx.strokeStyle = '#FACC15';
+          ctx.lineWidth = 6.5;
+          ctx.beginPath();
+          ctx.moveTo(geom.ax, geom.ay);
+          ctx.quadraticCurveTo(geom.cx, geom.cy, geom.bx, geom.by);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Highlight node states & tentative distance tags above nodes
+    for (const v of graph.vertices.values()) {
+      if (visitedSet.has(v.id)) {
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.25)';
+        ctx.beginPath();
+        ctx.arc(v.x, v.y, 24, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (frontierSet.has(v.id)) {
+        ctx.strokeStyle = '#F59E0B';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(v.x, v.y, 23, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      if (step.current === v.id) {
+        const pulse = state.reducedMotion ? 0 : Math.sin(now * 0.008) * 3;
+        ctx.strokeStyle = '#FACC15';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(v.x, v.y, 27 + pulse, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Tentative distance pill above node
+      if (step.distances && step.distances[v.id] !== undefined) {
+        const d = step.distances[v.id];
+        const txt = Number.isFinite(d) ? (state.algoMode === 'bfs' ? `${d}h` : d.toFixed(1)) : '∞';
+        ctx.font = '700 10px ' + getCSSVar('--font-mono');
+        const tw = ctx.measureText(txt).width + 10;
+        ctx.fillStyle = Number.isFinite(d) ? '#0EA5E9' : '#475569';
+        roundRect(ctx, v.x - tw / 2, v.y - 38, tw, 16, 6);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(txt, v.x, v.y - 30);
+      }
+    }
+
+    // Final traced path highlight
+    if (step.path && step.path.length > 1) {
+      ctx.strokeStyle = '#22C55E';
+      ctx.lineWidth = 6.5;
+      drawPathStroke(step.path);
+    }
+    ctx.restore();
+  }
+
+  function roundRect(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.lineTo(x + w - r, y);
+    c.quadraticCurveTo(x + w, y, x + w, y + r);
+    c.lineTo(x + w, y + h - r);
+    c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    c.lineTo(x + r, y + h);
+    c.quadraticCurveTo(x, y + h, x, y + h - r);
+    c.lineTo(x, y + r);
+    c.quadraticCurveTo(x, y, x + r, y);
+    c.closePath();
+  }
+
+  /* =========================================================================
+     10. UI RENDERERS (Dropdowns, Summary, Route Cards, Algo Log, Adj List)
+     ========================================================================= */
+  function populateVertexDropdowns() {
+    const startSel = $('startSelect');
+    const endSel = $('endSelect');
+    const prevS = state.startId;
+    const prevE = state.endId;
+
+    const sorted = Array.from(graph.vertices.values()).sort((a, b) => a.label.localeCompare(b.label));
+    const optsHtml = sorted.map(v => `<option value="${v.id}">${v.label}</option>`).join('');
+    startSel.innerHTML = optsHtml;
+    endSel.innerHTML = optsHtml;
+
+    if (graph.vertices.has(prevS)) startSel.value = prevS;
+    if (graph.vertices.has(prevE)) endSel.value = prevE;
+    state.startId = startSel.value;
+    state.endId = endSel.value;
+  }
+
+  function renderAllPanels() {
+    renderSummary();
+    renderRouteCards();
+    renderNetworkHealth();
+    renderAdjacencyList();
+    renderDisconnectedState();
+  }
+
+  function renderDisconnectedState() {
+    const banner = $('disconnectedBanner');
+    if (state.routes.length === 0 && state.startId !== state.endId) {
+      $('disconnectedTitle').textContent = `No available path`;
+      $('disconnectedSub').textContent =
+        `The network is disconnected between ${vLabel(state.startId)} and ${vLabel(state.endId)}. Disconnected components are tinted in separate colours on the map.`;
+      banner.classList.add('visible');
+    } else {
+      banner.classList.remove('visible');
+    }
+  }
+
+  function renderSummary() {
+    const active = state.routes[state.selectedRouteIndex];
+    const crumbs = $('routeBreadcrumbs');
+
+    if (state.startId === state.endId) {
+      crumbs.innerHTML = `<span class="crumb">${vLabel(state.startId)} (Start = Destination)</span>`;
+      $('sumDist').textContent = '0.0 km';
+      $('sumTime').textContent = '0 min';
+      $('sumHops').textContent = '1';
+      $('sumConditions').innerHTML = '<span>Already at destination</span><span id="sumAltCount">Alt paths: 0</span>';
+      return;
+    }
+
+    if (!active) {
+      crumbs.innerHTML = `<span style="font-size:12px;color:var(--traffic-high);font-weight:600;">No open path between ${vLabel(state.startId)} and ${vLabel(state.endId)}</span>`;
+      $('sumDist').textContent = '—';
+      $('sumTime').textContent = '—';
+      $('sumHops').textContent = '—';
+      $('sumConditions').innerHTML = '<span>Blocked / Disconnected</span><span>Alt paths: 0</span>';
+      return;
+    }
+
+    crumbs.innerHTML = active.nodes
+      .map((id, idx) => `<span class="crumb">${vLabel(id)}</span>${idx < active.nodes.length - 1 ? '<span class="crumb-arrow">→</span>' : ''}`)
+      .join('');
+
+    $('sumDist').textContent = `${active.totalDistance} km`;
+    $('sumTime').textContent = `${active.estimatedTime}m`;
+    $('sumHops').textContent = `${active.nodes.length}`;
+
+    const closedAvoided = graph.getUniqueRoads().filter(r => r.status !== 'open').length;
+    const altCount = Math.max(0, state.routes.length - 1);
+    $('sumConditions').innerHTML =
+      `<span><span style="color:var(--traffic-low)">●</span>${active.counts.low} Low · <span style="color:var(--traffic-med)">▲</span>${active.counts.medium} Med · <span style="color:var(--traffic-high)">■</span>${active.counts.high} High · ${closedAvoided} closed avoided</span>` +
+      `<span>Alt: <strong>${altCount > 0 ? `Yes (${altCount})` : 'No'}</strong></span>`;
+  }
+
+  function renderNetworkHealth() {
+    const roads = graph.getUniqueRoads();
+    const total = roads.length || 1;
+    const closed = roads.filter(r => r.status !== 'open').length;
+    const high = roads.filter(r => r.status === 'open' && r.trafficLevel === 'high').length;
+    const med = roads.filter(r => r.status === 'open' && r.trafficLevel === 'medium').length;
+    const open = Math.max(1, roads.length - closed);
+
+    const congestedPct = Math.round(((high + med * 0.5) / open) * 100);
+    const avgMult = roads.reduce((acc, r) => acc + (r.status === 'open' ? Graph.getTrafficMultiplier(r.trafficLevel, false) : 3.0), 0) / total;
+
+    let label = 'Smooth';
+    let cls = 'health-smooth';
+    let color = '#22C55E';
+    if (closed >= 3 || congestedPct >= 55) {
+      label = 'Critical';
+      cls = 'health-critical';
+      color = '#EF4444';
+    } else if (closed >= 1 || congestedPct >= 25) {
+      label = 'Busy';
+      cls = 'health-busy';
+      color = '#F59E0B';
+    }
+
+    for (const badgeId of ['topHealthBadge', 'rightHealthBadge']) {
+      const b = $(badgeId);
+      b.textContent = label;
+      b.className = `health-badge ${cls}`;
+    }
+
+    $('netStatsLine1').innerHTML = `<strong style="color:var(--text-primary);">${roads.length}</strong> roads · <strong>${closed}</strong> closed`;
+    $('netStatsLine2').innerHTML = `Congested: <strong>${congestedPct}%</strong> · Avg: <strong>${avgMult.toFixed(1)}×</strong>`;
+
+    // Donut arc (circumference 2*PI*18 = 113.1)
+    const healthScore = Math.max(0.08, 1 - (congestedPct / 100) * 0.7 - (closed / total) * 0.6);
+    const arc = $('healthDonutArc');
+    arc.style.stroke = color;
+    arc.style.strokeDashoffset = (113.1 * (1 - healthScore)).toFixed(1);
+  }
+
+  function renderRouteCards() {
+    const container = $('routeCards');
+    if (state.routes.length === 0) {
+      container.innerHTML = `<div style="font-size:12px;color:var(--text-muted);">No routes available for the selected endpoints.</div>`;
+      return;
+    }
+
+    const best = state.routes[0];
+    const letters = ['Route A (Recommended)', 'Route B (Alternative)', 'Route C (Alternative)'];
+
+    container.innerHTML = state.routes.map((r, idx) => {
+      const totalSegs = Math.max(1, r.edges.length);
+      const pLow = (r.counts.low / totalSegs) * 100;
+      const pMed = (r.counts.medium / totalSegs) * 100;
+      const pHigh = (r.counts.high / totalSegs) * 100;
+
+      let reason = '';
+      if (idx === 0) {
+        reason = state.algoMode === 'bfs'
+          ? `Fewest intersections (${r.nodes.length - 1} hops), ignoring traffic weights.`
+          : `Optimal path for ${state.weightMode === 'distance' ? 'shortest distance' : state.weightMode === 'time' ? 'free-flow time' : 'current traffic'}.`;
+      } else {
+        const distDiff = +(r.totalDistance - best.totalDistance).toFixed(1);
+        const timeDiff = +(r.estimatedTime - best.estimatedTime).toFixed(1);
+        const avoidedHigh = best.counts.high - r.counts.high;
+        if (avoidedHigh > 0 && timeDiff <= 0) {
+          reason = `${Math.abs(distDiff)} km longer, but avoids ${avoidedHigh} high-traffic road${avoidedHigh > 1 ? 's' : ''}, saving ~${Math.abs(timeDiff)} min.`;
+        } else if (avoidedHigh > 0) {
+          reason = `${distDiff >= 0 ? `+${distDiff}` : distDiff} km; avoids ${avoidedHigh} high-traffic road${avoidedHigh > 1 ? 's' : ''} (+${timeDiff} min).`;
+        } else {
+          reason = `${distDiff >= 0 ? `+${distDiff}` : distDiff} km and ${timeDiff >= 0 ? `+${timeDiff}` : timeDiff} min vs Route A.`;
+        }
+      }
+
+      return `
+        <div class="route-card ${idx === state.selectedRouteIndex ? 'selected' : ''}" data-route-idx="${idx}" tabindex="0" role="button">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;">
+            <span style="color:${idx === 0 ? 'var(--route-primary)' : 'var(--route-alt)'}">${letters[idx] || `Route ${idx + 1}`}</span>
+            <span>${r.estimatedTime} min · ${r.totalDistance} km</span>
+          </div>
+          <div style="font-size:11px;color:var(--text-secondary);">
+            ${r.nodes.length} intersections · Congestion score: <strong>${r.congestionScore}%</strong>
+          </div>
+          <div class="condition-bar" aria-hidden="true">
+            <div style="width:${pLow}%;background:var(--traffic-low)"></div>
+            <div style="width:${pMed}%;background:var(--traffic-med)"></div>
+            <div style="width:${pHigh}%;background:var(--traffic-high)"></div>
+          </div>
+          <div style="font-size:11px;color:var(--text-secondary);line-height:1.35;">${reason}</div>
+        </div>
+      `;
+    }).join('');
+
+    container.querySelectorAll('.route-card').forEach(card => {
+      const idx = Number(card.dataset.routeIdx);
+      card.addEventListener('mouseenter', () => { state.hoveredRouteIndex = idx; });
+      card.addEventListener('mouseleave', () => { state.hoveredRouteIndex = -1; });
+      card.addEventListener('click', () => {
+        state.selectedRouteIndex = idx;
+        resetVehicleToRoute();
+        renderSummary();
+        renderRouteCards();
+      });
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); card.click(); }
+      });
+    });
+  }
+
+  function renderAlgoLog() {
+    const logEl = $('algoLog');
+    if (!state.algoSteps.length) {
+      logEl.innerHTML = `<div class="algo-log-line">Select start &amp; destination to inspect steps.</div>`;
+      return;
+    }
+    logEl.innerHTML = state.algoSteps.map((s, idx) =>
+      `<div class="algo-log-line ${idx === state.algoStepIdx ? 'active' : ''}" data-step="${idx}">${idx + 1}. ${s.log}</div>`
+    ).join('');
+
+    const activeLine = logEl.querySelector('.algo-log-line.active');
+    if (activeLine) activeLine.scrollIntoView({ block: 'nearest' });
+
+    logEl.querySelectorAll('.algo-log-line').forEach(line => {
+      line.addEventListener('click', () => {
+        stopAlgoAuto();
+        state.algoStepIdx = Number(line.dataset.step);
+        renderAlgoLog();
+      });
+    });
+  }
+
+  function renderAdjacencyList() {
+    const el = $('adjListView');
+    const lines = [];
+    for (const [id, edges] of graph.adj) {
+      const list = Array.from(edges.values()).map(e => {
+        const w = e.status !== 'open' ? '⛔' : graph.edgeWeight(e, { weightMode: state.weightMode, isEmergency: state.isEmergency });
+        return `${vLabel(e.to)}(${w})`;
+      }).join(', ');
+      lines.push(`${vLabel(id)} → [${list}]`);
+    }
+    el.textContent = lines.join('\n');
+  }
+
+  function renderTimeline() {
+    const el = $('eventTimeline');
+    el.innerHTML = state.timeline.map(item =>
+      `<div class="timeline-item"><span class="timeline-time">${item.time}</span><span>${item.text}</span></div>`
+    ).join('');
+  }
+
+  /* =========================================================================
+     11. ROAD INSPECTOR, INLINE EDITOR & CONFIRMATION DIALOGS
+     ========================================================================= */
+  function openRoadInspector(edge, clientX, clientY) {
+    state.inspectedEdge = { from: edge.from, to: edge.to };
+    const pop = $('roadInspector');
+    const arrow = edge.isOneWay ? '→' : '↔';
+    $('inspTitle').textContent = `${vLabel(edge.from)} ${arrow} ${vLabel(edge.to)}`;
+    const mult = Graph.getTrafficMultiplier(edge.trafficLevel, state.isEmergency);
+    $('inspMeta').textContent = edge.status === 'open'
+      ? `${edge.distance} km · Base ${edge.baseTime} min · Est. ${(edge.baseTime * mult).toFixed(1)} min`
+      : `${edge.distance} km · Status: ${edge.status.toUpperCase()} (excluded)`;
+
+    pop.querySelectorAll('#inspTrafficSeg button').forEach(b => {
+      b.classList.toggle('active', b.dataset.t === edge.trafficLevel);
+    });
+    pop.querySelectorAll('#inspStatusGrid button').forEach(b => {
+      b.classList.toggle('active-toggle', b.dataset.s === edge.status);
+    });
+    $('btnReopenRoad').style.display = edge.status !== 'open' ? 'inline-flex' : 'none';
+
+    const left = Math.min(window.innerWidth - 284, Math.max(12, clientX + 12));
+    const top = Math.min(window.innerHeight - 250, Math.max(66, clientY - 20));
+    pop.style.left = left + 'px';
+    pop.style.top = top + 'px';
+    pop.classList.add('visible');
+  }
+
+  function closeRoadInspector() {
+    state.inspectedEdge = null;
+    $('roadInspector').classList.remove('visible');
+  }
+
+  function applyRoadUpdate(from, to, patch, reasonLabel) {
+    const activeRoute = state.routes[state.selectedRouteIndex];
+    const wasOnActive = activeRoute?.edges?.some(e =>
+      (e.from === from && e.to === to) || (!e.isOneWay && e.from === to && e.to === from)
+    );
+    const oldNodes = wasOnActive ? [...activeRoute.nodes] : null;
+
+    pushUndoSnapshot();
+    graph.updateEdge(from, to, patch);
+
+    const label = `${vLabel(from)}–${vLabel(to)}`;
+    logEvent(`${label}: ${reasonLabel}`);
+
+    if (wasOnActive && patch.status && patch.status !== 'open') {
+      showToast(`Route blocked at ${vLabel(from)} → ${vLabel(to)}. Finding alternative…`, 'warn');
+      computeRoutes({ animateRerouteFrom: oldNodes });
+    } else {
+      computeRoutes();
+    }
+
+    const updated = graph.adj.get(from)?.get(to);
+    if (updated && state.inspectedEdge) {
+      const pop = $('roadInspector');
+      openRoadInspector(updated, parseFloat(pop.style.left), parseFloat(pop.style.top) + 20);
+    }
+  }
+
+  let confirmCallback = null;
+  function openConfirmModal(title, body, onConfirm) {
+    $('confirmTitle').textContent = title;
+    $('confirmBody').textContent = body;
+    confirmCallback = onConfirm;
+    $('confirmModal').classList.add('visible');
+  }
+
+  function closeInlinePopover() {
+    $('inlineEditPopover').classList.remove('visible');
+    state.pendingInlinePos = null;
+    state.pendingEdgeStart = null;
+  }
+
+  /* =========================================================================
+     12. SCENARIOS & ACTIONS
+     ========================================================================= */
+  function runScenario(key) {
+    if (!key) return;
+    closeRoadInspector();
+    closeInlinePopover();
+
+    // Reset baseline cleanly first
+    graph.loadSnapshot(createDefaultGraph().cloneSnapshot());
+    state.isEmergency = false;
+    $('btnEmergency').classList.remove('active');
+    $('btnEmergency').setAttribute('aria-pressed', 'false');
+    state.algoMode = 'dijkstra';
+    updateAlgoButtons();
+
+    if (key === 'rush_hour') {
+      state.startId = 'university';
+      state.endId = 'mall';
+      state.weightMode = 'traffic';
+      ['central_stn__metro_hub', 'metro_hub__business', 'business__mall', 'tech_park__metro_hub', 'university__central_stn'].forEach(pair => {
+        const [a, b] = pair.split('__');
+        graph.updateEdge(a, b, { trafficLevel: 'high' });
+      });
+      graph.updateEdge('business', 'stadium', { trafficLevel: 'medium' });
+      logEvent('Scenario loaded: Morning Rush Hour');
+      showToast('Morning Rush Hour: arterial corridors heavily congested', 'warn');
+    } else if (key === 'bridge_accident') {
+      state.startId = 'central_stn';
+      state.endId = 'mall';
+      state.weightMode = 'traffic';
+      graph.updateEdge('metro_hub', 'business', { status: 'accident' });
+      graph.updateEdge('central_stn', 'fire_stn', { trafficLevel: 'medium' });
+      logEvent('Scenario loaded: Bridge Accident on Central Bridge');
+      showToast('Central Bridge blocked by accident — rerouting via alternate bridges!', 'danger');
+    } else if (key === 'airport_emergency') {
+      state.startId = 'airport';
+      state.endId = 'city_hosp';
+      state.weightMode = 'traffic';
+      state.isEmergency = true;
+      state.emergencyType = 'ambulance';
+      $('btnEmergency').classList.add('active');
+      $('btnEmergency').setAttribute('aria-pressed', 'true');
+      graph.updateEdge('tech_park', 'metro_hub', { trafficLevel: 'high' });
+      graph.updateEdge('metro_hub', 'business', { trafficLevel: 'high' });
+      graph.updateEdge('north_hosp', 'central_park', { trafficLevel: 'medium' });
+      logEvent('Scenario loaded: Airport Emergency (Ambulance priority)');
+      showToast('Ambulance dispatched from Airport → City Hospital (siren lanes active)', 'success');
+    } else if (key === 'network_split') {
+      state.startId = 'central_stn';
+      state.endId = 'city_hosp';
+      [
+        ['central_park', 'city_hosp'],
+        ['metro_hub', 'business'],
+        ['central_stn', 'fire_stn'],
+        ['old_town', 'fire_stn']
+      ].forEach(([a, b]) => graph.updateEdge(a, b, { status: 'closed' }));
+      logEvent('Scenario loaded: All river bridges closed (Network Split)');
+      showToast('All 4 river bridges closed — West & East city disconnected!', 'danger');
+    }
+
+    syncWeightModeButtons();
+    populateVertexDropdowns();
+    spawnAmbientCars();
+    computeRoutes();
+  }
+
+  function syncWeightModeButtons() {
+    document.querySelectorAll('[data-weight]').forEach(b => {
+      b.classList.toggle('active', b.dataset.weight === state.weightMode);
+    });
+  }
+
+  function updateAlgoButtons() {
+    document.querySelectorAll('[data-algo]').forEach(b => {
+      b.classList.toggle('active', b.dataset.algo === state.algoMode);
+    });
+    const explanations = {
+      dijkstra: '<strong>Dijkstra:</strong> Expands lowest cumulative weighted cost first using a min-priority queue.',
+      bfs: '<strong>BFS (Breadth-First):</strong> Finds fewest intersections (hops), ignoring road distance &amp; congestion.',
+      astar: '<strong>A* Search:</strong> Uses a straight-line distance heuristic to steer Dijkstra faster toward Destination.'
+    };
+    $('algoExplain').innerHTML = explanations[state.algoMode];
+  }
+
+  /* =========================================================================
+     13. EVENT WIRING
+     ========================================================================= */
+  function bindEvents() {
+    window.addEventListener('resize', resizeCanvas);
+
+    // Theme toggle
+    $('btnTheme').addEventListener('click', () => {
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', state.theme);
+      $('btnTheme').textContent = state.theme === 'dark' ? '☀️' : '🌙';
+    });
+
+    // Reset network
+    const doReset = () => {
+      closeRoadInspector();
+      closeInlinePopover();
+      graph.loadSnapshot(createDefaultGraph().cloneSnapshot());
+      state.startId = 'central_stn';
+      state.endId = 'stadium';
+      state.isEmergency = false;
+      state.undoStack = [];
+      state.redoStack = [];
+      updateUndoButtons();
+      $('btnEmergency').classList.remove('active');
+      $('btnEmergency').setAttribute('aria-pressed', 'false');
+      $('scenarioSelect').value = '';
+      populateVertexDropdowns();
+      spawnAmbientCars();
+      computeRoutes();
+      logEvent('Network reset to default city');
+      showToast('City network restored to defaults', 'success');
+    };
+    $('btnReset').addEventListener('click', doReset);
+
+    // Scenario presets
+    $('scenarioSelect').addEventListener('change', (e) => {
+      runScenario(e.target.value);
+    });
+
+    // Start / End dropdowns
+    $('startSelect').addEventListener('change', (e) => {
+      state.startId = e.target.value;
+      computeRoutes();
+    });
+    $('endSelect').addEventListener('change', (e) => {
+      state.endId = e.target.value;
+      computeRoutes();
+    });
+
+    $('btnFindRoute').addEventListener('click', () => {
+      computeRoutes();
+      logEvent(`Route updated: ${vLabel(state.startId)} → ${vLabel(state.endId)}`);
+    });
+
+    $('btnSwap').addEventListener('click', () => {
+      [state.startId, state.endId] = [state.endId, state.startId];
+      populateVertexDropdowns();
+      computeRoutes();
+    });
+
+    // Weight mode segmented control
+    document.querySelectorAll('[data-weight]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.weightMode = btn.dataset.weight;
+        syncWeightModeButtons();
+        computeRoutes();
+      });
+    });
+
+    // Map weight chip toggle
+    document.querySelectorAll('[data-chip]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.chipMode = btn.dataset.chip;
+        document.querySelectorAll('[data-chip]').forEach(b => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    // Traffic simulation buttons
+    $('btnRushHour').addEventListener('click', () => {
+      pushUndoSnapshot();
+      for (const road of graph.getUniqueRoads()) {
+        if (road.status === 'open' && Math.random() < 0.55) {
+          graph.updateEdge(road.from, road.to, { trafficLevel: Math.random() < 0.65 ? 'high' : 'medium' });
+        }
+      }
+      logEvent('Rush Hour triggered across main roads');
+      showToast('Rush Hour: congestion surged on arterial roads', 'warn');
+      computeRoutes();
+    });
+
+    $('btnClearTraffic').addEventListener('click', () => {
+      pushUndoSnapshot();
+      for (const road of graph.getUniqueRoads()) {
+        graph.updateEdge(road.from, road.to, { trafficLevel: 'low' });
+      }
+      logEvent('Traffic cleared to Low across city');
+      showToast('Traffic cleared — smooth flow restored', 'success');
+      computeRoutes();
+    });
+
+    $('btnRandomTraffic').addEventListener('click', () => {
+      pushUndoSnapshot();
+      const levels = ['low', 'medium', 'high'];
+      for (const road of graph.getUniqueRoads()) {
+        graph.updateEdge(road.from, road.to, { trafficLevel: levels[Math.floor(Math.random() * 3)] });
+      }
+      logEvent('Traffic levels randomized');
+      computeRoutes();
+    });
+
+    $('btnRandomIncident').addEventListener('click', () => {
+      const active = state.routes[state.selectedRouteIndex];
+      const pool = active?.edges?.length ? active.edges : graph.getUniqueRoads().filter(r => r.status === 'open');
+      if (!pool.length) {
+        showToast('No open roads available for an incident', 'warn');
+        return;
+      }
+      const target = pool[Math.floor(Math.random() * pool.length)];
+      applyRoadUpdate(target.from, target.to, { status: 'accident' }, 'Accident reported (🚗💥)');
+    });
+
+    // Ambient traffic toggle
+    $('toggleAmbient').addEventListener('click', () => {
+      state.ambientEnabled = !state.ambientEnabled;
+      $('toggleAmbient').setAttribute('aria-checked', String(state.ambientEnabled));
+      if (state.ambientEnabled && state.ambientCars.length === 0) spawnAmbientCars();
+    });
+
+    // Emergency Mode
+    $('btnEmergency').addEventListener('click', () => {
+      state.isEmergency = !state.isEmergency;
+      $('btnEmergency').classList.toggle('active', state.isEmergency);
+      $('btnEmergency').setAttribute('aria-pressed', String(state.isEmergency));
+      if (state.isEmergency) {
+        if (state.emergencyType === 'ambulance') {
+          if (graph.vertices.has('city_hosp') && state.startId !== 'city_hosp') {
+            state.endId = 'city_hosp';
+          }
+        } else if (graph.vertices.has('fire_stn')) {
+          state.startId = 'fire_stn';
+          if (state.endId === 'fire_stn' && graph.vertices.has('business')) state.endId = 'business';
+        }
+        populateVertexDropdowns();
+        logEvent(`Emergency Mode ON (${state.emergencyType})`);
+        showToast('Emergency Siren Priority enabled', 'danger');
+      } else {
+        logEvent('Emergency Mode OFF');
+      }
+      computeRoutes();
+    });
+
+    document.querySelectorAll('[data-emg]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.emergencyType = btn.dataset.emg;
+        document.querySelectorAll('[data-emg]').forEach(b => b.classList.toggle('active', b === btn));
+        if (state.isEmergency) {
+          if (state.emergencyType === 'ambulance' && graph.vertices.has('city_hosp')) state.endId = 'city_hosp';
+          if (state.emergencyType === 'fire' && graph.vertices.has('fire_stn')) state.startId = 'fire_stn';
+          populateVertexDropdowns();
+          computeRoutes();
+        }
+      });
+    });
+
+    $('btnNearestHospital').addEventListener('click', () => {
+      const hospitals = Array.from(graph.vertices.values()).filter(v => v.type === 'hospital');
+      if (!hospitals.length) {
+        showToast('No hospital nodes found on the map', 'warn');
+        return;
+      }
+      let bestHosp = null;
+      let bestRoute = null;
+      for (const h of hospitals) {
+        const res = graph.dijkstra(state.startId, h.id, { weightMode: state.weightMode, isEmergency: state.isEmergency });
+        if (res && (!bestRoute || res.estimatedTime < bestRoute.estimatedTime)) {
+          bestRoute = res;
+          bestHosp = h;
+        }
+      }
+      if (!bestHosp) {
+        showToast('No reachable hospital from current start intersection', 'danger');
+        return;
+      }
+      state.endId = bestHosp.id;
+      populateVertexDropdowns();
+      computeRoutes();
+      logEvent(`Nearest hospital: ${bestHosp.label} (${bestRoute.estimatedTime} min)`);
+      showToast(`Fastest hospital: ${bestHosp.label} (${bestRoute.estimatedTime} min)`, 'success');
+    });
+
+    // Playback controls
+    $('btnPlayPause').addEventListener('click', () => {
+      state.playing = !state.playing;
+      $('btnPlayPause').textContent = state.playing ? '⏸ Pause' : '▶ Play';
+    });
+    $('btnReplay').addEventListener('click', () => {
+      resetVehicleToRoute();
+      state.playing = true;
+      $('btnPlayPause').textContent = '⏸ Pause';
+    });
+    $('speedSlider').addEventListener('input', (e) => {
+      state.playbackSpeed = parseFloat(e.target.value);
+      $('speedLabel').textContent = `${state.playbackSpeed.toFixed(1)}×`;
+    });
+
+    // Road Inspector actions
+    $('btnCloseInsp').addEventListener('click', closeRoadInspector);
+    $('roadInspector').querySelectorAll('#inspTrafficSeg button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!state.inspectedEdge) return;
+        applyRoadUpdate(state.inspectedEdge.from, state.inspectedEdge.to, { trafficLevel: btn.dataset.t }, `Traffic set to ${btn.dataset.t}`);
+      });
+    });
+    $('roadInspector').querySelectorAll('#inspStatusGrid button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!state.inspectedEdge) return;
+        applyRoadUpdate(state.inspectedEdge.from, state.inspectedEdge.to, { status: btn.dataset.s }, `Status set to ${btn.dataset.s}`);
+      });
+    });
+    $('btnReopenRoad').addEventListener('click', () => {
+      if (!state.inspectedEdge) return;
+      applyRoadUpdate(state.inspectedEdge.from, state.inspectedEdge.to, { status: 'open' }, 'Road reopened');
+    });
+
+    // Algorithm Visualizer
+    $('toggleAlgo').addEventListener('click', () => {
+      state.algoVisEnabled = !state.algoVisEnabled;
+      $('toggleAlgo').setAttribute('aria-checked', String(state.algoVisEnabled));
+      $('algoControls').style.display = state.algoVisEnabled ? 'flex' : 'none';
+      if (state.algoVisEnabled) {
+        updateAlgoSteps();
+      } else {
+        stopAlgoAuto();
+      }
+    });
+
+    document.querySelectorAll('[data-algo]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.algoMode = btn.dataset.algo;
+        updateAlgoButtons();
+        computeRoutes();
+      });
+    });
+
+    $('btnAlgoStep').addEventListener('click', () => {
+      stopAlgoAuto();
+      if (state.algoStepIdx < state.algoSteps.length - 1) {
+        state.algoStepIdx++;
+        renderAlgoLog();
+      }
+    });
+
+    $('btnAlgoReset').addEventListener('click', () => {
+      stopAlgoAuto();
+      state.algoStepIdx = 0;
+      renderAlgoLog();
+    });
+
+    $('btnAlgoAuto').addEventListener('click', () => {
+      if (state.algoAutoTimer) {
+        stopAlgoAuto();
+        return;
+      }
+      if (state.algoStepIdx >= state.algoSteps.length - 1) state.algoStepIdx = 0;
+      $('btnAlgoAuto').textContent = '⏸ Stop';
+      state.algoAutoTimer = setInterval(() => {
+        if (state.algoStepIdx < state.algoSteps.length - 1) {
+          state.algoStepIdx++;
+          renderAlgoLog();
+        } else {
+          stopAlgoAuto();
+        }
+      }, state.algoStepDelay);
+    });
+
+    $('algoSpeed').addEventListener('input', (e) => {
+      state.algoStepDelay = Number(e.target.value);
+    });
+
+    // Adjacency list collapsible
+    $('btnToggleAdj').addEventListener('click', () => {
+      const view = $('adjListView');
+      const open = view.style.display === 'none';
+      view.style.display = open ? 'block' : 'none';
+      $('adjCaret').textContent = open ? '▾ Hide' : '▸ Show';
+      $('btnToggleAdj').setAttribute('aria-expanded', String(open));
+    });
+
+    // Edit Mode & Undo/Redo
+    const toggleEditMode = (force) => {
+      state.editMode = force !== undefined ? force : !state.editMode;
+      $('btnEditMode').classList.toggle('active-toggle', state.editMode);
+      $('btnEditMode').setAttribute('aria-pressed', String(state.editMode));
+      $('editToolbar').classList.toggle('visible', state.editMode);
+      closeRoadInspector();
+      closeInlinePopover();
+      canvas.className = state.editMode && state.editTool === 'add-node' ? 'crosshair' : '';
+    };
+    $('btnEditMode').addEventListener('click', () => toggleEditMode());
+    $('btnCloseEdit').addEventListener('click', () => toggleEditMode(false));
+
+    $('editToolbar').querySelectorAll('[data-tool]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.editTool = btn.dataset.tool;
+        state.pendingEdgeStart = null;
+        closeInlinePopover();
+        $('editToolbar').querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('active-toggle', b === btn));
+        const hints = {
+          move: 'Drag any intersection to reshape roads.',
+          'add-node': 'Click empty map space to place a new intersection.',
+          'add-edge': 'Click node A, then click node B to connect them.',
+          delete: 'Click an intersection or road to delete it.'
+        };
+        $('editHint').textContent = hints[state.editTool];
+        canvas.className = state.editTool === 'add-node' ? 'crosshair' : '';
+      });
+    });
+
+    $('btnUndo').addEventListener('click', () => {
+      if (!state.undoStack.length) return;
+      closeRoadInspector();
+      closeInlinePopover();
+      state.redoStack.push(graph.cloneSnapshot());
+      graph.loadSnapshot(state.undoStack.pop());
+      updateUndoButtons();
+      populateVertexDropdowns();
+      spawnAmbientCars();
+      computeRoutes();
+      logEvent('Undid last network edit');
+    });
+
+    $('btnRedo').addEventListener('click', () => {
+      if (!state.redoStack.length) return;
+      closeRoadInspector();
+      closeInlinePopover();
+      state.undoStack.push(graph.cloneSnapshot());
+      graph.loadSnapshot(state.redoStack.pop());
+      updateUndoButtons();
+      populateVertexDropdowns();
+      spawnAmbientCars();
+      computeRoutes();
+      logEvent('Redid network edit');
+    });
+
+    // Inline Edit Popover actions
+    $('btnCancelInline').addEventListener('click', closeInlinePopover);
+    $('btnCancelInline2').addEventListener('click', closeInlinePopover);
+    $('btnConfirmNode').addEventListener('click', () => {
+      const name = $('newNodeName').value.trim();
+      if (!name || !state.pendingInlinePos) return;
+      pushUndoSnapshot();
+      const id = 'node_' + Date.now().toString(36);
+      graph.addVertex(id, {
+        label: name,
+        x: Math.max(45, Math.min(VIRTUAL_W - 45, state.pendingInlinePos.vx)),
+        y: Math.max(45, Math.min(VIRTUAL_H - 45, state.pendingInlinePos.vy)),
+        type: 'junction',
+        icon: ''
+      });
+      closeInlinePopover();
+      populateVertexDropdowns();
+      computeRoutes();
+      logEvent(`Added intersection "${name}"`);
+      showToast(`Added intersection: ${name}`, 'success');
+    });
+    $('newNodeName').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('btnConfirmNode').click();
+      if (e.key === 'Escape') closeInlinePopover();
+    });
+
+    const commitNewEdge = (isOneWay) => {
+      if (!state.pendingEdgeStart || !state.pendingInlinePos?.targetId) return;
+      const from = state.pendingEdgeStart;
+      const to = state.pendingInlinePos.targetId;
+      const a = graph.vertices.get(from);
+      const b = graph.vertices.get(to);
+      const px = Math.hypot(a.x - b.x, a.y - b.y);
+      const distance = Math.max(0.8, +(px / 85).toFixed(1));
+      const baseTime = +(distance * 2.0).toFixed(1);
+
+      pushUndoSnapshot();
+      graph.addEdge(from, to, { distance, baseTime, trafficLevel: 'low', status: 'open', isOneWay, curveSeed: 0 });
+      closeInlinePopover();
+      spawnAmbientCars();
+      computeRoutes();
+      logEvent(`Added ${isOneWay ? 'one-way' : 'two-way'} road ${vLabel(from)}–${vLabel(to)} (${distance} km)`);
+    };
+    $('btnAddTwoWay').addEventListener('click', () => commitNewEdge(false));
+    $('btnAddOneWay').addEventListener('click', () => commitNewEdge(true));
+
+    // Confirmation modal
+    $('btnConfirmCancel').addEventListener('click', () => {
+      $('confirmModal').classList.remove('visible');
+      confirmCallback = null;
+    });
+    $('btnConfirmOk').addEventListener('click', () => {
+      $('confirmModal').classList.remove('visible');
+      if (confirmCallback) confirmCallback();
+      confirmCallback = null;
+    });
+
+    // Help / Onboarding modal
+    $('btnHelp').addEventListener('click', () => $('helpModal').classList.add('visible'));
+    $('btnCloseHelp').addEventListener('click', () => $('helpModal').classList.remove('visible'));
+    $('btnStartExploring').addEventListener('click', () => $('helpModal').classList.remove('visible'));
+
+    // Canvas Pointer Events
+    canvas.addEventListener('pointermove', (e) => {
+      const { vx, vy } = clientToVirtual(e.clientX, e.clientY);
+
+      if (state.draggingNodeId && state.editMode && state.editTool === 'move') {
+        const node = graph.vertices.get(state.draggingNodeId);
+        if (node) {
+          node.x = Math.max(40, Math.min(VIRTUAL_W - 40, vx));
+          node.y = Math.max(40, Math.min(VIRTUAL_H - 40, vy));
+          state.dragMoved = true;
+          canvas.className = 'grabbing';
+        }
+        return;
+      }
+
+      const node = hitTestNode(vx, vy);
+      state.hoveredNodeId = node ? node.id : null;
+
+      if (!node) {
+        const road = hitTestRoad(vx, vy);
+        state.hoveredEdgeKey = road ? (road.isOneWay ? road.id : road.groupId) : null;
+        if (road) {
+          const tt = $('roadTooltip');
+          const arrow = road.isOneWay ? '→' : '↔';
+          const mult = Graph.getTrafficMultiplier(road.trafficLevel, state.isEmergency);
+          const statusCap = road.status.charAt(0).toUpperCase() + road.status.slice(1);
+          const trafCap = road.trafficLevel.charAt(0).toUpperCase() + road.trafficLevel.slice(1);
+          tt.textContent = road.status === 'open'
+            ? `${vLabel(road.from)} ${arrow} ${vLabel(road.to)} · ${road.distance} km · ${trafCap} traffic · Est. ${(road.baseTime * mult).toFixed(1)} min · Open`
+            : `${vLabel(road.from)} ${arrow} ${vLabel(road.to)} · ${road.distance} km · ${statusCap}`;
+          tt.style.left = Math.min(window.innerWidth - 360, e.clientX + 14) + 'px';
+          tt.style.top = Math.max(62, e.clientY - 34) + 'px';
+          tt.style.display = 'block';
+          canvas.className = 'pointer';
+          return;
+        }
+      } else {
+        state.hoveredEdgeKey = null;
+        canvas.className = 'pointer';
+      }
+
+      $('roadTooltip').style.display = 'none';
+      if (!node && !state.hoveredEdgeKey) {
+        canvas.className = state.editMode && state.editTool === 'add-node' ? 'crosshair' : '';
+      }
+    });
+
+    canvas.addEventListener('pointerleave', () => {
+      $('roadTooltip').style.display = 'none';
+      state.hoveredEdgeKey = null;
+      state.hoveredNodeId = null;
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const { vx, vy } = clientToVirtual(e.clientX, e.clientY);
+      const node = hitTestNode(vx, vy);
+      if (state.editMode && state.editTool === 'move' && node) {
+        state.draggingNodeId = node.id;
+        state.dragStartSnapshot = graph.cloneSnapshot();
+        state.dragMoved = false;
+        canvas.setPointerCapture(e.pointerId);
+      }
+    });
+
+    canvas.addEventListener('pointerup', (e) => {
+      if (state.draggingNodeId) {
+        if (state.dragMoved && state.dragStartSnapshot) {
+          pushUndoSnapshot(state.dragStartSnapshot);
+          logEvent(`Moved intersection ${vLabel(state.draggingNodeId)}`);
+        }
+        state.draggingNodeId = null;
+        state.dragStartSnapshot = null;
+        canvas.className = '';
+        if (state.dragMoved) return;
+      }
+
+      const { vx, vy } = clientToVirtual(e.clientX, e.clientY);
+      const node = hitTestNode(vx, vy);
+      const road = node ? null : hitTestRoad(vx, vy);
+
+      // Edit Mode clicks
+      if (state.editMode) {
+        if (state.editTool === 'add-node' && !node && !road) {
+          state.pendingInlinePos = { vx, vy };
+          $('inlineEditTitle').textContent = 'New Intersection';
+          $('inlineNodeFields').style.display = 'flex';
+          $('inlineEdgeFields').style.display = 'none';
+          const pop = $('inlineEditPopover');
+          pop.style.left = Math.min(window.innerWidth - 250, e.clientX) + 'px';
+          pop.style.top = Math.min(window.innerHeight - 140, e.clientY) + 'px';
+          pop.classList.add('visible');
+          $('newNodeName').value = '';
+          $('newNodeName').focus();
+          return;
+        }
+        if (state.editTool === 'add-edge' && node) {
+          if (!state.pendingEdgeStart) {
+            state.pendingEdgeStart = node.id;
+            showToast(`Road start: ${node.label}. Now click destination node.`, 'info');
+          } else if (state.pendingEdgeStart !== node.id) {
+            state.pendingInlinePos = { targetId: node.id };
+            const a = graph.vertices.get(state.pendingEdgeStart);
+            const km = Math.max(0.8, +(Math.hypot(a.x - node.x, a.y - node.y) / 85).toFixed(1));
+            $('inlineEditTitle').textContent = 'Connect Intersections';
+            $('newEdgeInfo').textContent = `${a.label} → ${node.label} (auto: ${km} km)`;
+            $('inlineNodeFields').style.display = 'none';
+            $('inlineEdgeFields').style.display = 'flex';
+            const pop = $('inlineEditPopover');
+            pop.style.left = Math.min(window.innerWidth - 250, e.clientX) + 'px';
+            pop.style.top = Math.min(window.innerHeight - 160, e.clientY) + 'px';
+            pop.classList.add('visible');
+          }
+          return;
+        }
+        if (state.editTool === 'delete') {
+          if (node) {
+            if (graph.vertices.size <= 2) {
+              showToast('Keep at least 2 intersections in the city', 'warn');
+              return;
+            }
+            openConfirmModal(
+              `Delete ${node.label}?`,
+              `This removes ${node.label} and all ${graph.getNeighbors(node.id).length} connected road(s).`,
+              () => {
+                pushUndoSnapshot();
+                graph.removeVertex(node.id);
+                populateVertexDropdowns();
+                spawnAmbientCars();
+                computeRoutes();
+                logEvent(`Deleted intersection ${node.label}`);
+              }
+            );
+            return;
+          }
+          if (road) {
+            openConfirmModal(
+              `Delete road ${vLabel(road.from)}–${vLabel(road.to)}?`,
+              `Routes will immediately recalculate without this segment.`,
+              () => {
+                pushUndoSnapshot();
+                graph.removeEdge(road.from, road.to);
+                spawnAmbientCars();
+                computeRoutes();
+                logEvent(`Deleted road ${vLabel(road.from)}–${vLabel(road.to)}`);
+              }
+            );
+            return;
+          }
+        }
+        return;
+      }
+
+      // Normal Mode clicks: Node -> S/D selection, Road -> Road Inspector
+      if (node) {
+        closeRoadInspector();
+        if (state.clickSelectPhase === 'start') {
+          state.startId = node.id;
+          state.clickSelectPhase = 'end';
+          showToast(`Start set to ${node.label}. Click destination next.`, 'info');
+        } else {
+          state.endId = node.id;
+          state.clickSelectPhase = 'start';
+          logEvent(`Selected route: ${vLabel(state.startId)} → ${vLabel(state.endId)}`);
+        }
+        populateVertexDropdowns();
+        computeRoutes();
+      } else if (road) {
+        openRoadInspector(road, e.clientX, e.clientY);
+      } else {
+        closeRoadInspector();
+      }
+    });
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (e) => {
+      if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        $('btnPlayPause').click();
+      } else if (e.key === 'e' || e.key === 'E') {
+        toggleEditMode();
+      } else if (e.key === 'r' || e.key === 'R') {
+        doReset();
+      } else if (e.key === 'Escape') {
+        closeRoadInspector();
+        closeInlinePopover();
+        $('helpModal').classList.remove('visible');
+        $('confirmModal').classList.remove('visible');
+      }
+    });
+
+    // Mobile/Tablet tab switcher
+    document.querySelectorAll('[data-mobile-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.mobileTab;
+        document.querySelectorAll('[data-mobile-tab]').forEach(b => b.classList.toggle('active-toggle', b === btn));
+        $('leftSidebar').classList.toggle('mobile-open', tab === 'controls');
+        $('rightSidebar').classList.toggle('mobile-open', tab === 'insights');
+      });
+    });
+  }
+
+  /* =========================================================================
+     14. ANIMATION LOOP & BOOTSTRAP
+     ========================================================================= */
+  let lastFrameTime = performance.now();
+
+  function frameLoop(now) {
+    const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+    lastFrameTime = now;
+
+    if (state.fadingOldRoute) {
+      state.fadingOldRoute.alpha -= dt * 1.4;
+      if (state.fadingOldRoute.alpha <= 0) state.fadingOldRoute = null;
+    }
+
+    stepAmbientCars(dt);
+    stepMainVehicle(dt);
+    drawScene(now);
+
+    requestAnimationFrame(frameLoop);
+  }
+
+  function init() {
+    resizeCanvas();
+    populateVertexDropdowns();
+    bindEvents();
+    spawnAmbientCars();
+    computeRoutes();
+    logEvent('FlowCity initialized (16 intersections, 30 roads)');
+    // Show welcoming onboarding overlay on first load
+    $('helpModal').classList.add('visible');
+    requestAnimationFrame(frameLoop);
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
